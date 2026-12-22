@@ -1,0 +1,7 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a caller's proofs may use: `Bits` says what each operation does to one bit, and `Order` that equal vectors
+-- are the same list.
+pub mod Bits
+pub mod Order

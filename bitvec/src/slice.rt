@@ -1,0 +1,329 @@
+// Copyright 2026 The bitvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The crate's `BitSlice<T, O>`: a view of the bits of borrowed words of type `T`, from a bit `start` on and `len`
+//! bits long, in the order `O`. Bit `k` of the words is bit `k % width` of word `k / width`, which is that word's
+//! digit `O`'s place of it. A contract sees the list of the bits in the view.
+
+use crate::order::{BitOrder, BitStore, Lsb0};
+use crate::BitVec;
+use std::marker::{Model, PhantomData};
+
+#[derive(Clone, Copy)]
+#[keyed_by(BitStore, BitOrder)]
+pub struct BitSlice<'a, T: BitStore, O: BitOrder> {
+    words: &'a [T],
+    start: usize,
+    len: usize,
+    order: PhantomData<O>,
+    ghost inside: { start + len ≤ T-BitStore.width * length words.now },
+    ghost fits: { start + len < 2 ^ 64 },
+}
+
+impl<'a, T: BitStore, O: BitOrder> Model for BitSlice<'a, T, O> {
+    /// The bits, and the index in its word of the first one, which `load` and `store` go by, as in the crate.
+    ghost Value = { List Bool × ℕ };
+    /// How bit `k` of the words is read, and the width of a word.
+    ghost given: { (List T → ℕ → Bool) × ℕ } = {
+        (specs.reader T-BitStore.width T-BitStore.digit_of O-BitOrder.place, T-BitStore.width)
+    };
+    ghost BitSlice = { λ words start len order g. (specs.view (g.0 words.now) start len, start % g.1) };
+}
+
+impl BitVec {
+    /// A vector of all the bits of the words, 32 for each, the first bit of a word its lowest digit: the crate's
+    /// `BitVec::<u32, Lsb0>::from_vec`. It panics if they are more than a `usize` counts.
+    pub fn from_vec(words: Vec<u32>) -> BitVec
+        ensures { result ≡ specs.view (specs.reader 32 (λ x p. specs.test_bit x p) (λ _ i. i) words) 0 (32 * length words) }
+        panics_only_if { 2 ^ 64 ≤ 32 * length words }
+    {
+        let bits = view_bits::<u32, Lsb0>(&words).to_bitvec();
+        bits
+    }
+
+    /// The words that hold the bits, with 0s after the last bit: the crate's `into_vec`.
+    pub fn into_vec(self) -> Vec<u32>
+        ensures { result ≡ specs.words_of self }
+    {
+        self.bits.storage().to_vec()
+    }
+
+    /// All the bits, as a view of its words of 32 bits, the first bit lowest.
+    pub fn as_bitslice(&self) -> BitSlice<'_, u32, Lsb0>
+        ensures { result ≡ (self.now, 0) }
+    {
+        BitSlice { words: self.bits.storage(), start: 0, len: self.bits.len(), order: PhantomData }
+    }
+}
+
+impl<'a, T: BitStore, O: BitOrder> BitSlice<'a, T, O> {
+    /// The view of `len` bits of the words from `start` on, which lie inside them.
+    pub(crate) fn of_words(words: &'a [T], start: usize, len: usize) -> BitSlice<'a, T, O>
+        requires { (start + len ≤ T-BitStore.width * length words.now) × (start + len < 2 ^ 64) }
+        ensures {
+            result ≡ (specs.view (specs.reader T-BitStore.width T-BitStore.digit_of O-BitOrder.place words.now) start len,
+                start % T-BitStore.width)
+        }
+    {
+        BitSlice { words, start, len, order: PhantomData }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.0 }
+    {
+        self.len
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.0) 0 }
+    {
+        self.len == 0
+    }
+
+    /// The bit at `index`, which is inside.
+    #[inline]
+    #[never_panics]
+    pub(crate) fn bit(&self, index: usize) -> bool
+        requires { index < length self.now.0 }
+        ensures { result ≡ specs.has self.now.0 index }
+    {
+        let width = T::width();
+        let at = self.start + index;
+        self.words[at / width].digit(O::at(width, at % width))
+    }
+
+    /// The bit at `index`, or `None` past the end.
+    #[inline]
+    pub fn get(&self, index: usize) -> Option<bool>
+        ensures { result ≡ specs.get_elem? self.now.0 index }
+    {
+        if index < self.len { Some(self.bit(index)) } else { None }
+    }
+
+    #[inline]
+    pub fn first(&self) -> Option<bool>
+        ensures { result ≡ specs.get_elem? self.now.0 0 }
+    {
+        self.get(0)
+    }
+
+    #[inline]
+    pub fn last(&self) -> Option<bool>
+        ensures { result ≡ specs.get_elem? self.now.0 (length self.now.0 - 1) }
+        ensures empty { length self.now.0 ≡ 0 → result ≡ None }
+    {
+        if self.len == 0 { None } else { self.get(self.len - 1) }
+    }
+
+    /// The bits from `from` to before `to`. It panics unless `from ≤ to ≤ len`.
+    pub fn slice(&self, from: usize, to: usize) -> BitSlice<'a, T, O>
+        ensures { result ≡ (specs.take (to - from) (specs.drop from self.now.0), (self.now.1 + from) % T-BitStore.width) }
+        ensures inside { from ≤ to × to ≤ length self.now.0 }
+        panics_only_if { to < from ⊎ length self.now.0 < to }
+    {
+        assert!(from <= to && to <= self.len, "range out of bounds");
+        BitSlice { words: self.words, start: self.start + from, len: to - from, order: PhantomData }
+    }
+
+    /// The bits before `mid`, and those from `mid` on. It panics if `mid` is past the end.
+    pub fn split_at(&self, mid: usize) -> (BitSlice<'a, T, O>, BitSlice<'a, T, O>)
+        ensures {
+            (result.0 ≡ (specs.take mid self.now.0, self.now.1))
+            × (result.1 ≡ (specs.drop mid self.now.0, (self.now.1 + mid) % T-BitStore.width))
+        }
+        ensures inside { mid ≤ length self.now.0 }
+        panics_only_if { length self.now.0 < mid }
+    {
+        assert!(mid <= self.len, "mid out of bounds");
+        (
+            BitSlice { words: self.words, start: self.start, len: mid, order: PhantomData },
+            BitSlice { words: self.words, start: self.start + mid, len: self.len - mid, order: PhantomData },
+        )
+    }
+
+    /// How many bits are 1.
+    pub fn count_ones(&self) -> usize
+        ensures { result ≡ specs.ones self.now.0 }
+    {
+        let mut count = 0;
+        let mut i = 0;
+        while i < self.len {
+            if self.bit(i) {
+                count += 1;
+            }
+            i += 1;
+        }
+        count
+    }
+
+    /// Whether the two views have the same bits.
+    pub fn eq<U: BitStore, P: BitOrder>(&self, other: &BitSlice<'_, U, P>) -> bool
+        ensures { result ≡ specs.equal self.now.0 other.now.0 }
+    {
+        if self.len != other.len {
+            return false;
+        }
+        let mut i = 0;
+        while i < self.len {
+            if self.bit(i) != other.bit(i) {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
+    /// A vector with the same bits.
+    pub fn to_bitvec(&self) -> BitVec
+        ensures { result ≡ self.now.0 }
+    {
+        let mut out = BitVec::with_capacity(self.len);
+        let mut i = 0;
+        while i < self.len {
+            out.push(self.bit(i));
+            i += 1;
+        }
+        out
+    }
+
+    /// The indices of the bits that are `bit`, in order.
+    fn indices(&self, bit: bool) -> Vec<usize>
+        ensures { result ≡ specs.indices_below bit self.now.0 (length self.now.0) }
+    {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < self.len {
+            if self.bit(i) == bit {
+                out.push(i);
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The indices of the bits that are 1, in order. The crate gives an iterator, and this a `Vec`.
+    pub fn iter_ones(&self) -> Vec<usize>
+        ensures { result ≡ specs.indices_below true self.now.0 (length self.now.0) }
+    {
+        self.indices(true)
+    }
+
+    /// The indices of the bits that are 0, in order.
+    pub fn iter_zeros(&self) -> Vec<usize>
+        ensures { result ≡ specs.indices_below false self.now.0 (length self.now.0) }
+    {
+        self.indices(false)
+    }
+
+    /// The bits as a number, as the crate's `BitField` makes it: see `specs.field`. At most 64 bits.
+    #[never_panics]
+    fn load(&self, be: bool) -> u64
+        requires { length self.now.0 ≤ 64 }
+        ensures {
+            result ≡ specs.packed (specs.field O-BitOrder.msb_first be T-BitStore.width self.now.1 self.now.0)
+                (length self.now.0)
+        }
+    {
+        let width = T::width();
+        let head = self.start % width;
+        let msb = O::msb_first();
+        let mut acc: u128 = 0;
+        let mut power: u128 = 1;
+        let mut k = 0;
+        while k < self.len {
+            let at = source(msb, be, width, head, self.len, k);
+            if self.bit(at) {
+                acc += power;
+            }
+            power *= 2;
+            k += 1;
+        }
+        acc as u64
+    }
+
+    /// The crate's `BitField::load_le` into a `u64`: the chunk of the first word lowest. It panics if there are no bits
+    /// or more than 64.
+    pub fn load_le(&self) -> u64
+        ensures {
+            result ≡ specs.packed (specs.field O-BitOrder.msb_first false T-BitStore.width self.now.1 self.now.0)
+                (length self.now.0)
+        }
+        ensures fits { (0 < length self.now.0) × (length self.now.0 ≤ 64) }
+        panics_only_if { ((length self.now.0 ≡ 0) ⊎ (64 < length self.now.0)) ⊎ bounds-panic }
+    {
+        assert!(0 < self.len && self.len <= 64, "cannot load a u64 from this many bits");
+        self.load(false)
+    }
+
+    /// The crate's `BitField::load_be` into a `u64`: the chunk of the last word lowest. It panics if there are no bits
+    /// or more than 64.
+    pub fn load_be(&self) -> u64
+        ensures {
+            result ≡ specs.packed (specs.field O-BitOrder.msb_first true T-BitStore.width self.now.1 self.now.0)
+                (length self.now.0)
+        }
+        ensures fits { (0 < length self.now.0) × (length self.now.0 ≤ 64) }
+        panics_only_if { ((length self.now.0 ≡ 0) ⊎ (64 < length self.now.0)) ⊎ bounds-panic }
+    {
+        assert!(0 < self.len && self.len <= 64, "cannot load a u64 from this many bits");
+        self.load(true)
+    }
+}
+
+
+/// The bit of a region of `len` bits, whose first bit is bit `head` of its word, that is digit `p` of the number that
+/// `load` makes: `specs.source`.
+#[never_panics]
+pub(crate) fn source(msb: bool, be: bool, width: usize, head: usize, len: usize, p: usize) -> usize
+    requires { (p < len) × (0 < width) × (head + len < 2 ^ 64) }
+    ensures { result ≡ specs.source msb be width head len p }
+    ensures below { result < len }
+{
+    let q = if be { len - 1 - p } else { p };
+    let flip = if msb { !be } else { be };
+    if flip { mirror(width, head, len, q) } else { q }
+}
+
+/// The digit of the number that `store` writes that goes to bit `i` of a region of `len` bits: `specs.target`.
+#[never_panics]
+pub(crate) fn target(msb: bool, be: bool, width: usize, head: usize, len: usize, i: usize) -> usize
+    requires { (i < len) × (0 < width) × (head + len < 2 ^ 64) }
+    ensures { result ≡ specs.target msb be width head len i }
+    ensures below { result < len }
+{
+    let flip = if msb { !be } else { be };
+    let r = if flip { mirror(width, head, len, i) } else { i };
+    if be { len - 1 - r } else { r }
+}
+
+/// Bit `q` of a region of `len` bits mirrored in its chunk: `specs.mirror`.
+#[never_panics]
+fn mirror(width: usize, head: usize, len: usize, q: usize) -> usize
+    requires { (q < len) × (0 < width) × (head + len < 2 ^ 64) }
+    ensures { result ≡ specs.mirror width head len q }
+    ensures below { result < len }
+{
+    let o = (head + q) % width;
+    let first = if o <= q { q - o } else { 0 };
+    let room = width - o;
+    let end = if room < len - q { q + room } else { len };
+    first + (end - 1 - q)
+}
+
+/// All the bits of the words, in the order `O`: the crate's `view_bits`. The view has `width` bits for each word. It
+/// panics if that number doesn't fit in a `usize`, as the crate's does.
+pub fn view_bits<T: BitStore, O: BitOrder>(words: &[T]) -> BitSlice<'_, T, O>
+    ensures {
+        result ≡ (specs.view (specs.reader T-BitStore.width T-BitStore.digit_of O-BitOrder.place words.now) 0
+            (T-BitStore.width * length words.now), 0)
+    }
+    ensures fits { T-BitStore.width * length words.now < 2 ^ 64 }
+    panics_only_if { (2 ^ 64 ≤ T-BitStore.width * length words.now) ⊎ bounds-panic }
+{
+    let width = T::width();
+    assert!(words.len() <= usize::MAX / width, "too many words to view as bits");
+    let len = width * words.len();
+    BitSlice { words, start: 0, len, order: PhantomData }
+}

@@ -1,0 +1,96 @@
+// Copyright 2026 The bit-vec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Vectors made of what a function or an iterator gives.
+
+use crate::BitVec;
+use std::iter::{Extend, FromIterator, IntoIterator};
+use std::marker::Unconditional;
+
+impl BitVec {
+    /// With `len` bits. The one at `i` is what `f(i)` gives, and the calls go in rising order.
+    pub fn from_fn<F: FnMut(usize) -> bool + Unconditional + Drop>(len: usize, mut f: F) -> BitVec
+        ensures { specs.array.Steps F-FnMut.post f (specs.array.indices 0 len) result }
+    {
+        let mut made = BitVec::with_capacity(len);
+        let mut i = 0;
+        while i < len {
+            made.push(f(i));
+            i += 1;
+        }
+        made
+    }
+
+    /// Adds bits at the end. It panics if there were more than `usize::MAX` then. This hides the method of `Extend`,
+    /// whose contract can't say which bits they are.
+    #[partial]
+    pub fn extend<I>(&mut self, bits: I)
+    where
+        I: IntoIterator<Item = bool> + Drop,
+        I::IntoIter: Drop,
+        ensures {
+            (start : I-IntoIter) × I-IntoIterator.into_iter_gives bits start
+            × (added : List Bool) × specs.iter.Drains I-IntoIter-Iterator.next_gives start added
+            × (self.new ≡ self.old ++ added)
+        }
+    {
+        self.add_all(bits.into_iter());
+    }
+
+    #[partial]
+    fn add_all<I: Iterator<Item = bool> + Drop>(&mut self, mut bits: I)
+        ensures {
+            (added : List Bool) × specs.iter.Drains I-Iterator.next_gives bits added × (self.new ≡ self.old ++ added)
+        }
+    {
+        while let Some(bit) = bits.next() {
+            self.push(bit);
+        }
+    }
+}
+
+/// It panics if there were more than `usize::MAX` bits then.
+impl Extend<bool> for BitVec {
+    ghost extend_gives = { λ before after. (added : List Bool) × (after ≡ before ++ added) };
+    ghost extend_one_gives = { λ before bit after. after ≡ before ++ [ bit ] };
+
+    #[partial]
+    fn extend<I>(&mut self, bits: I)
+    where
+        I: IntoIterator<Item = bool> + Drop,
+        I::IntoIter: Drop,
+    {
+        self.add_all(bits.into_iter());
+    }
+
+    #[partial]
+    fn extend_one(collection: &mut BitVec, bit: bool) {
+        collection.push(bit);
+    }
+}
+
+impl FromIterator<bool> for BitVec {
+    ghost start_gives = { λ it. it ≡ Some [] };
+    ghost collect_one_gives = { λ before bit more after. (more ≡ true) × (after ≡ before ++ [ bit ]) };
+
+    #[partial]
+    fn from_iter<I>(bits: I) -> BitVec
+    where
+        I: IntoIterator<Item = bool> + Drop,
+        I::IntoIter: Drop,
+    {
+        let mut made = BitVec::new();
+        made.add_all(bits.into_iter());
+        made
+    }
+
+    fn start_collecting() -> Option<BitVec> {
+        Some(BitVec::new())
+    }
+
+    #[partial]
+    fn collect_one(collected: &mut BitVec, bit: bool, _more: usize) -> bool {
+        collected.push(bit);
+        true
+    }
+}

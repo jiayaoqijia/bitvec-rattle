@@ -1,0 +1,108 @@
+-- Copyright 2026 The bitvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each operation does to a list of bits, the first one at index 0. Most words are those of bit-vec-rattle.
+pub use Rattle.core.specs.Traits.Clone as clone
+pub from Rattle.bit_vec.specs use and, equal, every, has, ones, or, order, same, some, xor, zeros
+pub from native.List use get_elem?, replicate, set
+from native.List use get_elem?
+pub from std.List use map
+pub from native.List use drop, take
+
+from Rattle.bit_vec.specs.Words use bit
+pub from Rattle.bit_vec.specs.Words use table
+pub from Rattle.bit_vec.specs.Words use packed, test_bit, words_of
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌
+from native.List use length
+from Prim.Native.Nat use ◌*◌
+from RattleGenerated.Prelude use min
+pub from RattleOwnership.References use MutValue
+from std.Bool use Bool, cond, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some as just
+
+-- Whether `x` is `bit`.
+abbrev pub matches : Bool → Bool → Bool
+matches x bit = cond bit x (not x)
+
+-- The first index of `n` from `start` on whose bit is `bit`.
+abbrev pub first_in : Bool → List Bool → ℕ → ℕ → Option ℕ
+first_in _ _ _ zero = none
+first_in bit bits start (suc n) = cond (matches (has bits start) bit) (just start) (first_in bit bits (suc start) n)
+
+abbrev pub first_index : Bool → List Bool → Option ℕ
+first_index bit bits = first_in bit bits 0 (length bits)
+
+-- The last index below `n` whose bit is `bit`.
+abbrev pub last_below : Bool → List Bool → ℕ → Option ℕ
+last_below _ _ zero = none
+last_below bit bits (suc n) = cond (matches (has bits n) bit) (just n) (last_below bit bits n)
+
+abbrev pub last_index : Bool → List Bool → Option ℕ
+last_index bit bits = last_below bit bits (length bits)
+
+-- How many bits at the start are `bit`, and at the end.
+abbrev pub leading : Bool → List Bool → ℕ
+leading bit bits = elim (first_index (not bit) bits) [ none ↦ length bits | just i ↦ i ]
+
+abbrev pub trailing : Bool → List Bool → ℕ
+trailing bit bits = elim (last_index (not bit) bits) [ none ↦ length bits | just i ↦ length bits - 1 - i ]
+
+-- The first `n` bits of `xs` and `ys`, two at a time, with zeros past the end of either.
+abbrev pub zipped : (on_bits : Bool → Bool → Bool) → List Bool → List Bool → ℕ → List Bool
+zipped _ _ _ zero = []
+zipped on_bits xs ys (suc n) = zipped on_bits xs ys n ++ [ on_bits (has xs n) (has ys n) ]
+
+-- The bits of a view: `len` bits of the words, from bit `start` on.
+unfoldable pub view : (ℕ → Bool) → ℕ → ℕ → List Bool
+view f start len = table len λ i. f (start + i)
+
+-- Bit `k` of words of `width` bits, in an order: the digit `place width (k % width)` of word `k / width`. Past the
+-- last word, 0.
+abbrev pub reader : {T : Type 0} → ℕ → (T → ℕ → Bool) → (ℕ → ℕ → ℕ) → List T → ℕ → Bool
+reader width digit place words k = elim (get_elem? words (k / width)) [
+  | none ↦ false
+  | just w ↦ digit w (place width (k % width))
+]
+
+-- All the bits of the words.
+abbrev pub whole : {T : Type 0} → ℕ → (T → ℕ → Bool) → (ℕ → ℕ → ℕ) → List T → List Bool
+whole width digit place words = view (reader width digit place words) 0 (width * length words)
+
+-- The first `n` bits, with zeros added past the end.
+abbrev pub resized : List Bool → ℕ → List Bool
+resized bits n = take n bits ++ replicate (n - length bits) false
+
+-- The indices below `n` whose bit is `bit`, in order.
+abbrev pub indices_below : Bool → List Bool → ℕ → List ℕ
+indices_below _ _ zero = []
+indices_below bit bits (suc n) = indices_below bit bits n ++ cond (matches (has bits n) bit) [ n ] []
+
+-- The bit that counts `2 ^ k` in a number: the bit at `k`, or with `be` the `k`-th from the end.
+-- The crate's `BitField`. The bits of a region fall into chunks, one for each word they lie in: the first chunk runs
+-- from the region's first bit, which is bit `head` of its word, to the end of that word, and the last chunk may be
+-- short. Each chunk is a number, its first bit lowest unless `msb` (as in `Msb0`). `load_le` puts the chunk of the
+-- first word lowest, and `load_be` that of the last word. Bit `q` of the region is then at the place in its chunk of
+-- `mirror q`, counted from the other end of the chunk.
+abbrev pub mirror : ℕ → ℕ → ℕ → ℕ → ℕ
+mirror width head len q = (q - (head + q) % width) + min len (q + (width - (head + q) % width)) - 1 - q
+
+-- The bit of a region of `len` bits that is digit `p` of the number that `load` makes.
+abbrev pub source : Bool → Bool → ℕ → ℕ → ℕ → ℕ → ℕ
+source msb be width head len p =
+    cond (cond msb (not be) be) (mirror width head len (cond be (len - 1 - p) p)) (cond be (len - 1 - p) p)
+
+-- Digit `p` of the number that `load` makes of the bits.
+abbrev pub field : Bool → Bool → ℕ → ℕ → List Bool → ℕ → Bool
+field msb be width head bits p = has bits (source msb be width head (length bits) p)
+
+-- The digit of the number that `store` writes that goes to bit `i` of a region of `len` bits: the other way round
+-- from `source`.
+abbrev pub target : Bool → Bool → ℕ → ℕ → ℕ → ℕ → ℕ
+target msb be width head len i =
+    cond be (len - 1 - cond (cond msb (not be) be) (mirror width head len i) i)
+      (cond (cond msb (not be) be) (mirror width head len i) i)
+
+-- The bits of `whole` with those from `start` on replaced by `bits`.
+abbrev pub spliced : List Bool → ℕ → List Bool → List Bool
+spliced whole start bits = take start whole ++ bits ++ drop (start + length bits) whole

@@ -1,0 +1,216 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the traits.
+from RattleGenerated.Prelude use ThisTarget
+mod Traits {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use Greater, Less, by_tests, is_eq, list_eq, nat_cmp
+from Rattle.core.specs.Traits.Hash use each, unsigned
+use Rattle.bit_vec.crate.needs {𝓁} as needs
+from Rattle.bit_vec.crate.proofs.Loops {𝓁} use word_bit
+from Rattle.bit_vec.crate.proofs.Words use Kept, held
+from Rattle.bit_vec.specs use digits, has, order, same
+from Rattle.bit_vec.specs.Lemmas.Order use agree, equal_itself, nats_equal_themselves, same_bits, same_nats, same_words
+from Rattle.bit_vec.specs.Words use bit, words_of
+from native.Bits use test_bit
+from native.Bool use ltb
+from native.List use get_elem?, length, take, take_of_length-le
+from std.Bool use Bool, beq, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Comparing
+
+pub traits-impl-PartialEq-for-BitVec-eq-returns : needs.traits-impl-PartialEq-for-BitVec-eq-returns-goal
+traits-impl-PartialEq-for-BitVec-eq-returns known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    let one = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    elim known.after-if-nbits-nbits.branch [
+      | inl way ↦
+          let words : words_of xs ≡ words_of ys =
+                  sym way.storage.ensures.value
+                  ∙ same_nats way.storage.result.now way.storage-then-nbits-nbits.result.now
+                      (sym way.eq.ensures.value ∙ way.if-eq.is)
+                  ∙ way.storage-then-nbits-nbits.ensures.value in
+          let is : xs ≡ ys = same_words xs ys (omega only (one.1, other.1, way.if-nbits-nbits.is)) words in
+          way.value-is ∙ sym (ap (list_eq same xs) (sym is) ∙ equal_itself xs)
+      | inr way ↦
+          way.value-is ∙ agree false (list_eq same xs ys) (λ never. absurd (grind only (never))) λ equal.
+            let is : xs ≡ ys = same_bits xs ys equal in
+            elim way.not-then-nbits-nbits.branch [
+              | inl sizes ↦ absurd (sizes.if-nbits-nbits.is (omega only (one.1, other.1, ap length is)))
+              | inr words ↦
+                  let slices : words.storage.result.now ≡ words.storage-then-nbits-nbits.result.now =
+                          words.storage.ensures.value ∙ ap words_of is ∙ sym words.storage-then-nbits-nbits.ensures.value in
+                  sym words.if-eq.is ∙ words.eq.ensures.value
+                  ∙ ap (list_eq (λ x y. is_eq (nat_cmp x y)) words.storage.result.now) (sym slices)
+                  ∙ nats_equal_themselves words.storage.result.now
+            ]
+    ]
+
+-- Bits that are the same don't decide.
+tied : (b : Bool) (xs ys : List Bool) → order (b ∷ xs) (b ∷ ys) ≡ order xs ys
+tied true _ _ = refl
+tied false _ _ = refl
+
+head_same : (x y : Bool) (xs ys : List Bool) → x ≡ y → order (x ∷ xs) (y ∷ ys) ≡ order xs ys
+head_same x y xs ys is = ap (λ b. order (x ∷ xs) (b ∷ ys)) (sym is) ∙ tied x xs ys
+
+-- The first that differs does.
+one_decides : (xs ys : List Bool) (i : ℕ) → i < length xs → i < length ys
+    → ((j : ℕ) → j < i → has xs j ≡ has ys j)
+    → beq (has xs i) (has ys i) ≡ false
+    → order xs ys ≡ cond (has xs i) Greater Less
+one_decides [] _ _ never _ _ _ = absurd (omega only (never))
+one_decides (_ ∷ _) [] _ _ never _ _ = absurd (omega only (never))
+one_decides (true ∷ _) (true ∷ _) zero _ _ _ never = absurd (grind only (never))
+one_decides (true ∷ _) (false ∷ _) zero _ _ _ _ = refl
+one_decides (false ∷ _) (true ∷ _) zero _ _ _ _ = refl
+one_decides (false ∷ _) (false ∷ _) zero _ _ _ never = absurd (grind only (never))
+one_decides (x ∷ xs) (y ∷ ys) (suc i) here there before differ =
+    head_same x y xs ys (before 0 omega)
+    ∙ one_decides xs ys i (omega only (here)) (omega only (there)) (λ j low. before (suc j) (omega only (low))) differ
+
+-- If none does, the length decides.
+length_decides : (xs ys : List Bool)
+    → ((i : ℕ) → i < length xs → i < length ys → has xs i ≡ has ys i)
+    → order xs ys ≡ nat_cmp (length xs) (length ys)
+length_decides [] [] _ = refl
+length_decides [] (_ ∷ ys) _ =
+    let yes : ltb 0 (suc (length ys)) ≡ true = grind in
+    let back : ltb (suc (length ys)) 0 ≡ false = grind in
+    λ k. by_tests (sym yes k) (sym back k)
+length_decides (_ ∷ xs) [] _ =
+    let forth : ltb (suc (length xs)) 0 ≡ false = grind in
+    let yes : ltb 0 (suc (length xs)) ≡ true = grind in
+    λ k. by_tests (sym forth k) (sym yes k)
+length_decides (x ∷ xs) (y ∷ ys) all =
+    head_same x y xs ys (all 0 omega omega)
+    ∙ length_decides xs ys (λ i here there. all (suc i) (omega only (here)) (omega only (there)))
+    ∙ longer (length xs) (length ys)
+  where
+    longer : (m n : ℕ) → nat_cmp m n ≡ nat_cmp (suc m) (suc n)
+    longer m n =
+        let forth : ltb m n ≡ ltb (suc m) (suc n) = grind in
+        let back : ltb n m ≡ ltb (suc n) (suc m) = grind in
+        λ k. by_tests (forth k) (back k)
+
+-- The bits of a word that was read.
+bits_in : {words read : List ℕ} {len j v : ℕ} {bits : List Bool} → Kept words len bits → read ≡ words
+    → get_elem? read j ≡ some v → 32 * j + 32 ≤ len
+    → (k : ℕ) → k < 32 → test_bit v k ≡ has bits (32 * j + k)
+bits_in {j = j} kept same is room k small =
+    word_bit is (omega only (ap length same, kept.0, room)) k small
+    ∙ ap (λ w. bit w (32 * j + k)) same
+    ∙ kept.2 (32 * j + k)
+
+pub traits-impl-Ord-for-BitVec-cmp-words-preserved : needs.traits-impl-Ord-for-BitVec-cmp-words-preserved-goal
+traits-impl-Ord-for-BitVec-cmp-words-preserved known =
+    let it = known.words in
+    let one = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let least = known.min-least.ensures.value in
+    (omega only (known.words-test.is, known.i.is), λ i low.
+      let cases : (i < 32 * it.i) ⊎ (32 * it.i ≤ i) = omega in
+      elim cases [
+        | inl before ↦ it.invariant.1 i before
+        | inr now ↦
+            let k = i - 32 * it.i in
+            let small : k < 32 = omega only (low, now, known.i.is) in
+            let place : 32 * it.i + k ≡ i = omega only (now) in
+            sym (ap (has known.args.self.now) place)
+            ∙ sym (bits_in one known.deref.ensures.value known.element-value.is
+              (omega only (least, known.words-test.is)) k small)
+            ∙ ap (λ w. test_bit w k) known.if-deref-deref.is
+            ∙ bits_in other known.deref-2.ensures.value known.element-value-2.is
+              (omega only (least, known.words-test.is)) k small
+            ∙ ap (has known.args.other.now) place
+      ])
+
+pub traits-impl-Ord-for-BitVec-cmp-bit_at-requires : needs.traits-impl-Ord-for-BitVec-cmp-bit_at-requires-goal
+traits-impl-Ord-for-BitVec-cmp-bit_at-requires known =
+    let one = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    omega only (known.bits-test.is, known.min-least.ensures.value, one.1)
+
+pub traits-impl-Ord-for-BitVec-cmp-bit_at-2-requires : needs.traits-impl-Ord-for-BitVec-cmp-bit_at-2-requires-goal
+traits-impl-Ord-for-BitVec-cmp-bit_at-2-requires known =
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    omega only (known.bits-test.is, known.min-least.ensures.value, other.1)
+
+pub traits-impl-Ord-for-BitVec-cmp-returns-then-x-y : needs.traits-impl-Ord-for-BitVec-cmp-returns-then-x-y-goal
+traits-impl-Ord-for-BitVec-cmp-returns-then-x-y known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    let i = known.bits.i in
+    let one = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let decided = one_decides xs ys i (omega only (known.bits-test.is, known.min-least.ensures.value, one.1))
+            (omega only (known.bits-test.is, known.min-least.ensures.value, other.1)) known.bits.invariant.1
+            ((λ k. beq (sym known.bit_at.ensures.value k) (sym known.bit_at-2.ensures.value k)) ∙ known.if-x-y.is) in
+    elim known.if-x.branch [
+      | inl way ↦
+          way.value-is ∙ ap (λ b. cond b Greater Less) (sym way.if-x.is ∙ known.bit_at.ensures.value) ∙ sym decided
+      | inr way ↦
+          way.value-is ∙ ap (λ b. cond b Greater Less) (sym way.if-x.is ∙ known.bit_at.ensures.value) ∙ sym decided
+    ]
+
+pub traits-impl-Ord-for-BitVec-cmp-returns : needs.traits-impl-Ord-for-BitVec-cmp-returns-goal
+traits-impl-Ord-for-BitVec-cmp-returns known =
+    let xs = known.args.self.now in
+    let ys = known.args.other.now in
+    let one = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let other = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    known.cmp.ensures.value
+    ∙ (λ k. nat_cmp (sym one.1 k) (sym other.1 k))
+    ∙ sym (length_decides xs ys λ i here there.
+        known.bits.invariant.1 i
+          (omega only (here, there, one.1, other.1, known.bits-test.is, known.min-least.ensures.value)))
+
+-- ---- Hashing
+
+pub traits-impl-Hash-for-BitVec-hash-loop-word-init : needs.traits-impl-Hash-for-BitVec-hash-loop-word-init-goal
+traits-impl-Hash-for-BitVec-hash-loop-word-init g known =
+    let one = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    (λ k. each (unsigned 4) ((known.into_iter.ensures.value ∙ known.storage.ensures.value) k) (known.hash.ensures.value k))
+    ∙ ap
+        (λ n. each (unsigned 4) (words_of known.args.self.now) (unsigned 8 n (g.H-Hasher.state known.args.state.old)))
+        (sym one.1)
+
+-- ---- Showing
+
+take_one_more : (bits : List Bool) (i : ℕ) → i < length bits
+    → digits (take (suc i) bits) ≡ digits (take i bits) ++ [ cond (has bits i) 49 48 ]
+take_one_more [] _ never = absurd (omega only (never))
+take_one_more (_ ∷ _) zero _ = refl
+take_one_more (b ∷ bits) (suc i) below = λ j. cond b 49 48 ∷ take_one_more bits i (omega only (below)) j
+
+pub traits-impl-BitVec-digits-loop-i-preserved : needs.traits-impl-BitVec-digits-loop-i-preserved-goal
+traits-impl-BitVec-digits-loop-i-preserved known =
+    let bits = known.args.self.now in
+    let i = known.loop-i.i in
+    let below : i < length bits = omega only (known.loop-i-test.is, known.len-len.ensures.value) in
+    (omega only (below, known.i.is),
+      known.push_str.ensures.value
+      ∙ ap (λ front. front ++ known.if-bit_at.value.now) known.loop-i.invariant.1
+      ∙ ap (λ back. digits (take i bits) ++ back) (elim known.if-bit_at.branch [
+        | inl way ↦
+            ap (λ it. it.now) way.value-is
+            ∙ ap (λ b. [ cond b 49 48 ]) (sym way.if-bit_at.is ∙ known.bit_at.ensures.value)
+        | inr way ↦
+            ap (λ it. it.now) way.value-is
+            ∙ ap (λ b. [ cond b 49 48 ]) (sym way.if-bit_at.is ∙ known.bit_at.ensures.value)
+      ])
+      ∙ sym (take_one_more bits i below)
+      ∙ ap (λ n. digits (take n bits)) (let next : suc i ≡ known.i.result = omega only (known.i.is) in next))
+
+pub traits-impl-BitVec-digits-returns : needs.traits-impl-BitVec-digits-returns-goal
+traits-impl-BitVec-digits-returns known =
+    let bits = known.args.self.now in
+    known.loop-i.invariant.1
+    ∙ ap digits (take_of_length-le bits (omega only (known.loop-i-test.is, known.len-len.ensures.value)))

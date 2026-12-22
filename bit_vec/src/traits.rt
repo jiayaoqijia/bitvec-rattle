@@ -1,0 +1,145 @@
+// Copyright 2026 The bit-vec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The traits that the Rust crate's `BitVec` has too.
+
+use crate::BitVec;
+use crate::words::BITS;
+use std::cmp::Ordering;
+use std::fmt::{self, Debug, Display, Formatter};
+use std::hash::{Hash, Hasher};
+use std::ops::Index;
+
+impl Default for BitVec {
+    ghost is_default = { λ it. it ≡ [] };
+
+    #[inline]
+    fn default() -> BitVec {
+        BitVec::new()
+    }
+}
+
+impl Clone for BitVec {
+    ghost is_clone = { specs.clone.Equal };
+    ghost exact = { specs.clone.always };
+
+    #[inline]
+    fn clone(&self) -> BitVec {
+        BitVec { storage: self.storage.clone(), nbits: self.nbits }
+    }
+}
+
+/// It compares words, which is right because the bits past the end are 0.
+impl PartialEq for BitVec {
+    ghost eq = { specs.equal };
+
+    fn eq(&self, other: &Self) -> bool {
+        self.nbits == other.nbits && self.storage() == other.storage()
+    }
+}
+
+impl Eq for BitVec {}
+
+impl PartialOrd for BitVec {
+    ghost partial_cmp = { λ x y. Some (specs.order x y) };
+
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// The first bit that differs decides, and else the length.
+impl Ord for BitVec {
+    ghost cmp = { specs.order };
+
+    fn cmp(&self, other: &Self) -> Ordering {
+        let least = self.nbits.min(other.nbits);
+        let mut i = 0;
+        // Words that are the same.
+        'words: while i < least / BITS {
+            if self.storage[i] != other.storage[i] {
+                break;
+            }
+            i += 1;
+        }
+        i *= BITS;
+        'bits: while i < least {
+            let (x, y) = (self.bit_at(i), other.bit_at(i));
+            if x != y {
+                return if x { Ordering::Greater } else { Ordering::Less };
+            }
+            i += 1;
+        }
+        self.nbits.cmp(&other.nbits)
+    }
+}
+
+/// The length, and then each word. So equal vectors have the same hash because the bits past the end are 0.
+impl Hash for BitVec {
+    ghost hash = { specs.hashed };
+
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.nbits.hash(state);
+        for word in self.storage() {
+            word.hash(state);
+        }
+    }
+}
+
+/// It panics if there is no bit at `i`.
+impl Index<usize> for BitVec {
+    type Output = bool;
+
+    ghost index_gives = { λ it i result. (result ≡ specs.has it i) × i < length it };
+
+    #[inline]
+    fn index(&self, i: usize) -> &bool
+        panics_only_if { length self.now ≤ i }
+    {
+        assert!(i < self.len(), "index out of bounds");
+        if self.bit_at(i) { &true } else { &false }
+    }
+}
+
+// ---- Showing
+
+impl BitVec {
+    /// A `1` or a `0` for each bit.
+    fn digits(&self) -> String
+        ensures { result ≡ specs.digits self.now }
+    {
+        let len = self.len();
+        let mut text = String::with_capacity(len);
+        let mut i = 0;
+        while i < len {
+            text.push_str(if self.bit_at(i) { "1" } else { "0" });
+            i += 1;
+        }
+        text
+    }
+}
+
+/// A `1` or a `0` for each bit. It ignores the width.
+impl Display for BitVec {
+    ghost shows = { λ it. Some (specs.fmt.exactly (specs.digits it)) };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.digits())
+    }
+}
+
+/// The bits with a space after each 32, and the length.
+impl Debug for BitVec {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let mut text = String::with_capacity(self.len());
+        let mut i = 0;
+        while i < self.len() {
+            if i != 0 && i % BITS == 0 {
+                text.push_str(" ");
+            }
+            text.push_str(if self.bit_at(i) { "1" } else { "0" });
+            i += 1;
+        }
+        f.debug_struct("BitVec").field("storage", &text).field("nbits", &self.nbits).finish()
+    }
+}

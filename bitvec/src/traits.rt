@@ -1,0 +1,56 @@
+// Copyright 2026 The bitvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The traits that the Rust crate's `BitVec` has too.
+
+use crate::BitVec;
+use std::cmp::Ordering;
+
+impl Default for BitVec {
+    ghost is_default = { λ it. it ≡ [] };
+
+    #[inline]
+    fn default() -> BitVec {
+        BitVec::new()
+    }
+}
+
+impl Clone for BitVec {
+    ghost is_clone = { specs.clone.Equal };
+    ghost exact = { specs.clone.always };
+
+    #[inline]
+    fn clone(&self) -> BitVec {
+        BitVec { bits: self.bits.clone() }
+    }
+}
+
+impl PartialEq for BitVec {
+    ghost eq = { specs.equal };
+
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.bits == other.bits
+    }
+}
+
+impl Eq for BitVec {}
+
+impl PartialOrd for BitVec {
+    ghost partial_cmp = { λ x y. Some (specs.order x y) };
+
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.bits.cmp(&other.bits))
+    }
+}
+
+/// The first bit that differs decides, and else the length. A 0 comes before a 1.
+impl Ord for BitVec {
+    ghost cmp = { specs.order };
+
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.bits.cmp(&other.bits)
+    }
+}

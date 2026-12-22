@@ -1,0 +1,160 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What answers the goals: a tactic, and for those that it leaves, the proofs in the files here.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Bytes
+pub mod Filling
+pub mod Iter
+pub mod Lengths
+pub mod Loops
+pub mod Traits
+pub mod Vectors
+pub mod Whole
+pub mod Words
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub from Rattle.bit_vec.crate.proofs.Bytes use
+    words-byte_at-returns,
+    words-byte_or_zero-returns,
+    words-of_bytes-loop-i-preserved,
+    words-of_bytes-returns-clause-bits,
+    words-to_bytes-loop-i-preserved,
+    words-word_of-returns
+pub from Rattle.bit_vec.crate.proofs.Filling use
+    filling-impl-BitVec-add_all-loop-bits-init,
+    filling-impl-BitVec-add_all-loop-bits-preserved,
+    filling-impl-BitVec-add_all-returns,
+    filling-impl-BitVec-from_fn-loop-i-preserved,
+    filling-impl-BitVec-from_fn-push-allowed,
+    filling-impl-BitVec-from_fn-returns
+pub from Rattle.bit_vec.crate.proofs.Iter use
+    iter-impl-BitVec-iter-returns,
+    iter-impl-DoubleEndedIterator-for-IntoIter-next_back-returns,
+    iter-impl-DoubleEndedIterator-for-IntoIter-next_back-returns-then-front-back,
+    iter-impl-DoubleEndedIterator-for-Iter-a-next_back-returns,
+    iter-impl-DoubleEndedIterator-for-Iter-a-next_back-returns-then-front-back,
+    iter-impl-ExactSizeIterator-for-IntoIter-len-returns,
+    iter-impl-ExactSizeIterator-for-Iter-a-len-returns,
+    iter-impl-IntoIterator-for-BitVec-into_iter-returns,
+    iter-impl-Iterator-for-IntoIter-next-returns,
+    iter-impl-Iterator-for-IntoIter-next-returns-then-front-back,
+    iter-impl-Iterator-for-Iter-a-next-returns,
+    iter-impl-Iterator-for-Iter-a-next-returns-then-front-back,
+    iter-read-returns
+pub from Rattle.bit_vec.crate.proofs.Lengths use
+    impl-BitVec-3-bits_from-copy_bits-requires,
+    impl-BitVec-3-bits_from-invariant_of-result,
+    impl-BitVec-3-bits_from-overflow_sub-result,
+    impl-BitVec-3-bits_from-returns,
+    impl-BitVec-3-capacity-returns,
+    impl-BitVec-3-extend_from_bits-expect-nbits-allowed,
+    impl-BitVec-3-extend_from_bits-invariant_of-self,
+    impl-BitVec-3-extend_from_bits-returns,
+    impl-BitVec-3-extend_from_bits-returns-clause-fits,
+    impl-BitVec-3-extend_from_bits-returns-then-nbits-eq0,
+    impl-BitVec-3-extend_from_bits-returns-then-nbits-eq0-clause-fits,
+    impl-BitVec-3-grow-expect-nbits-allowed,
+    impl-BitVec-3-grow-returns,
+    impl-BitVec-3-grow-returns-clause-fits,
+    impl-BitVec-3-reserve-expect-wanted-allowed,
+    impl-BitVec-3-reserve-returns-clause-fits,
+    impl-BitVec-3-reserve_exact-expect-wanted-allowed,
+    impl-BitVec-3-reserve_exact-returns-clause-fits,
+    impl-BitVec-3-truncate-returns
+pub from Rattle.bit_vec.crate.proofs.Loops use
+    words-close_at-loop-i-init,
+    words-close_at-loop-i-preserved,
+    words-close_at-returns,
+    words-copy_bits-loop-i-preserved,
+    words-count_ones-loop-i-preserved,
+    words-cut-returns,
+    words-fill-loop-i-preserved,
+    words-flip-loop-i-preserved,
+    words-impl-Join-for-And-join-returns,
+    words-impl-Join-for-Nand-join-returns,
+    words-impl-Join-for-Nor-join-returns,
+    words-impl-Join-for-Or-join-returns,
+    words-impl-Join-for-Without-join-returns,
+    words-impl-Join-for-Xnor-join-returns,
+    words-impl-Join-for-Xor-join-returns,
+    words-is_all-loop-i-preserved,
+    words-is_all-returns-clause-no,
+    words-is_all-returns-clause-yes,
+    words-is_all-returns-then-words-ne4294967295-clause-no,
+    words-is_none-loop-i-preserved,
+    words-is_none-returns-clause-yes,
+    words-is_none-returns-then-words-ne0-clause-no,
+    words-join_with-loop-i-preserved,
+    words-join_with-returns,
+    words-mask_below-overflow_sub-result,
+    words-mask_below-returns,
+    words-open_at-loop-i-init,
+    words-open_at-loop-i-preserved,
+    words-open_at-returns,
+    words-read_at-returns,
+    words-read_at-returns-then-first-len,
+    words-repeated-returns
+pub from Rattle.bit_vec.crate.proofs.Traits use
+    traits-impl-BitVec-digits-loop-i-preserved,
+    traits-impl-BitVec-digits-returns,
+    traits-impl-Hash-for-BitVec-hash-loop-word-init,
+    traits-impl-Ord-for-BitVec-cmp-bit_at-2-requires,
+    traits-impl-Ord-for-BitVec-cmp-bit_at-requires,
+    traits-impl-Ord-for-BitVec-cmp-returns,
+    traits-impl-Ord-for-BitVec-cmp-returns-then-x-y,
+    traits-impl-Ord-for-BitVec-cmp-words-preserved,
+    traits-impl-PartialEq-for-BitVec-eq-returns
+pub from Rattle.bit_vec.crate.proofs.Vectors use
+    impl-BitVec-2-bit_at-in_bounds-value,
+    impl-BitVec-2-bit_at-returns,
+    impl-BitVec-2-get-returns,
+    impl-BitVec-2-insert-expect-nbits-allowed,
+    impl-BitVec-2-insert-invariant_of-self,
+    impl-BitVec-2-insert-open_at-requires,
+    impl-BitVec-2-insert-returns,
+    impl-BitVec-2-insert-returns-clause-inside,
+    impl-BitVec-2-len-returns,
+    impl-BitVec-2-pop-bit_at-bit-requires,
+    impl-BitVec-2-pop-returns-clause-last,
+    impl-BitVec-2-pop-returns-clause-rest,
+    impl-BitVec-2-pop-returns-then-nbits-eq0-clause-last,
+    impl-BitVec-2-pop-returns-then-nbits-eq0-clause-rest,
+    impl-BitVec-2-push-expect-nbits-allowed,
+    impl-BitVec-2-push-invariant_of-self,
+    impl-BitVec-2-push-returns,
+    impl-BitVec-2-push-returns-clause-fits,
+    impl-BitVec-2-put_at-in_bounds-value,
+    impl-BitVec-2-put_at-invariant_of-self,
+    impl-BitVec-2-put_at-returns,
+    impl-BitVec-2-remove-close_at-requires,
+    impl-BitVec-2-remove-invariant_of-self,
+    impl-BitVec-2-remove-overflow_sub-nbits,
+    impl-BitVec-2-remove-returns-clause-rest,
+    impl-BitVec-3-remove_all-invariant_of-self,
+    impl-BitVec-3-remove_all-returns,
+    impl-BitVec-from_elem-returns,
+    impl-BitVec-new-invariant_of-result,
+    impl-BitVec-new-returns,
+    impl-BitVec-with_capacity-invariant_of-result,
+    impl-BitVec-with_capacity-returns
+pub from Rattle.bit_vec.crate.proofs.Whole use
+    impl-BitVec-4-all-returns,
+    impl-BitVec-4-count_ones-returns,
+    impl-BitVec-4-count_zeros-overflow_sub-result,
+    impl-BitVec-4-count_zeros-returns,
+    impl-BitVec-4-eq_vec-loop-i-preserved,
+    impl-BitVec-4-eq_vec-returns,
+    impl-BitVec-4-eq_vec-returns-then-bit_at-v,
+    impl-BitVec-4-fill-returns,
+    impl-BitVec-4-negate-returns,
+    impl-BitVec-4-none-returns,
+    impl-BitVec-4-storage-returns,
+    impl-BitVec-4-to_bytes-returns,
+    impl-BitVec-5-join-join_with-requires,
+    impl-BitVec-5-join-returns,
+    impl-BitVec-5-join-returns-clause-changed,
+    impl-BitVec-from_bytes-invariant_of-result,
+    impl-BitVec-from_bytes-returns

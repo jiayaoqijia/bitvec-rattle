@@ -1,0 +1,190 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each operation does to one bit. A list of bits is what its bits are, so each proof about a vector goes one bit
+-- at a time, and ends with `is_set` or `same_list`.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bit_vec.specs use has, joined
+from Rattle.bit_vec.specs.Words use bit, bits_of, table
+from native.Bits use digit_laws, test_bit, test_bit-mod-two-pow, test_bit-two-pow, zero-test_bit
+from native.Bool use eqb, ltb
+from native.List use
+    drop, ext_get_or, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-eq_default,
+    get_or-set-ne, get_or-set_same, length, length-append, replicate, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- A table
+
+pub table_length : {A : Type 0} (n : ℕ) (f : ℕ → A) → length (table n f) ≡ n
+table_length zero _ = refl
+table_length (suc n) f = ap suc (table_length n λ i. f (suc i))
+
+pub table_has : {A : Type 0} (n : ℕ) (f : ℕ → A) (d : A) (i : ℕ) → i < n → get_or (table n f) i d ≡ f i
+table_has zero _ _ _ never = absurd omega
+table_has (suc _) _ _ zero _ = refl
+table_has (suc n) f d (suc i) below = table_has n (λ i. f (suc i)) d i omega
+
+pub beyond : (bits : List Bool) (i : ℕ) → length bits ≤ i → has bits i ≡ false
+beyond bits i past = get_or-eq_default bits false past
+
+pub is_set : (words : List ℕ) (len : ℕ) (bits : List Bool)
+    → length bits ≡ len
+    → ((i : ℕ) → i < len → bit words i ≡ has bits i)
+    → bits_of words len ≡ bits
+unfolding bits_of
+is_set words len bits same each =
+    ext_get_or false _ _ (table_length len (bit words) ∙ sym same) λ i below.
+      let inside : i < len = omega (below, table_length len (bit words)) in
+      table_has len (bit words) false i inside ∙ each i inside
+
+pub bits_length : (words : List ℕ) (len : ℕ) → length (bits_of words len) ≡ len
+unfolding bits_of
+bits_length words len = table_length len (bit words)
+
+Past : (words : List ℕ) (len : ℕ) → Type 0
+Past words len = (i : ℕ) → len ≤ i → bit words i ≡ false
+
+pub bits_has : (words : List ℕ) (len : ℕ)
+    → ((i : ℕ) → len ≤ i → bit words i ≡ false)
+    → (i : ℕ) → has (bits_of words len) i ≡ bit words i
+unfolding bits_of
+bits_has words len past i =
+    let cases : (i < len) ⊎ (len ≤ i) = omega in
+    elim cases [
+      | inl below ↦ table_has len (bit words) false i below
+      | inr over ↦
+          beyond (table len (bit words)) i (omega (over, table_length len (bit words))) ∙ sym (past i over)
+    ]
+
+-- ---- What each operation does to one bit
+
+pub has_replicate : (n : ℕ) (b : Bool) (i : ℕ) → i < n → has (replicate n b) i ≡ b
+unfolding replicate
+has_replicate zero _ _ never = absurd omega
+has_replicate (suc _) _ zero _ = refl
+has_replicate (suc n) b (suc i) below = has_replicate n b i omega
+
+pub has_set : (bits : List Bool) (at : ℕ) (b : Bool) (i : ℕ) → at < length bits
+    → has (set bits at b) i ≡ cond (eqb i at) b (has bits i)
+has_set [] _ _ _ never = absurd omega
+has_set (_ ∷ _) zero _ zero _ = refl
+has_set (_ ∷ _) zero _ (suc i) _ = grind
+has_set (_ ∷ _) (suc at) _ zero _ = grind
+has_set (_ ∷ bits) (suc at) b (suc i) below =
+    has_set bits at b i omega ∙ grind
+
+and_false : (b : Bool) → (b && false) ≡ false
+and_false true = refl
+and_false false = refl
+
+pub has_append : (xs ys : List Bool) (i : ℕ)
+    → has (xs ++ ys) i ≡ cond (ltb i (length xs)) (has xs i) (has ys (i - length xs))
+has_append xs ys i =
+    let cases : (i < length xs) ⊎ (length xs ≤ i) = omega in
+    elim cases [
+      | inl below ↦
+          let yes : ltb i (length xs) ≡ true = grind only (below) in
+          get_or-append xs ys false i below ∙ ap (λ c. cond c (has xs i) (has ys (i - length xs))) (sym yes)
+      | inr past ↦
+          let no : ltb i (length xs) ≡ false = grind only (past) in
+          get_or-append_right xs ys false i past ∙ ap (λ c. cond c (has xs i) (has ys (i - length xs))) (sym no)
+    ]
+
+pub has_take : (n : ℕ) (bits : List Bool) (i : ℕ) → has (take n bits) i ≡ (ltb i n && has bits i)
+has_take zero bits i = ap (λ b. b && has bits i) {x = false} {y = ltb i 0} grind
+has_take (suc n) [] i = sym (and_false (ltb i (suc n)))
+has_take (suc n) (b ∷ bits) zero = ap (λ c. c && b) {x = true} {y = ltb 0 (suc n)} grind
+has_take (suc n) (_ ∷ bits) (suc i) =
+    has_take n bits i ∙ ap (λ c. c && has bits i) {x = ltb i n} {y = ltb (suc i) (suc n)} grind
+
+pub has_drop : (n : ℕ) (bits : List Bool) (i : ℕ) → has (drop n bits) i ≡ has bits (n + i)
+has_drop zero bits i = ap (has bits) omega
+has_drop (suc _) [] _ = refl
+has_drop (suc n) (b ∷ bits) i = has_drop n bits i ∙ ap (has (b ∷ bits)) {x = suc (n + i)} omega
+
+pub has_map : (f : Bool → Bool) (bits : List Bool) (i : ℕ) → i < length bits → has (map f bits) i ≡ f (has bits i)
+has_map _ [] _ never = absurd omega
+has_map _ (_ ∷ _) zero _ = refl
+has_map f (_ ∷ bits) (suc i) below = has_map f bits i omega
+
+pub has_joined : (f : Bool → Bool → Bool) (xs ys : List Bool) (i : ℕ) → i < length xs → i < length ys
+    → has (joined f xs ys) i ≡ f (has xs i) (has ys i)
+has_joined _ [] _ _ never _ = absurd omega
+has_joined _ (_ ∷ _) [] _ _ never = absurd omega
+has_joined _ (_ ∷ _) (_ ∷ _) zero _ _ = refl
+has_joined f (_ ∷ xs) (_ ∷ ys) (suc i) here there = has_joined f xs ys i omega omega
+
+pub length_joined : (f : Bool → Bool → Bool) (xs ys : List Bool) → length (joined f xs ys) ≡ min (length xs) (length ys)
+length_joined _ [] _ = grind
+length_joined _ (_ ∷ _) [] = grind
+length_joined f (_ ∷ xs) (_ ∷ ys) = grind (length_joined f xs ys)
+
+-- Two lists are the same if they are as long and have the same bits.
+pub same_list : (xs ys : List Bool) → length xs ≡ length ys → ((i : ℕ) → i < length xs → has xs i ≡ has ys i) → xs ≡ ys
+same_list xs ys size each = ext_get_or false xs ys size each
+
+-- ---- Words
+
+pub bit_beyond : (words : List ℕ) (i : ℕ) → 32 * length words ≤ i → bit words i ≡ false
+bit_beyond words i past =
+    let over : length words ≤ i / 32 = omega in
+    ap (λ w. test_bit w (i % 32)) (get_or-eq_default words 0 over) ∙ zero-test_bit (i % 32)
+
+pub bit_set : (words : List ℕ) (j w i : ℕ) → j < length words
+    → bit (set words j w) i ≡ cond (eqb (i / 32) j) (test_bit w (i % 32)) (bit words i)
+bit_set words j w i below =
+    let cases : (i / 32 ≡ j) ⊎ ((i / 32 < j) ⊎ (j < i / 32)) = omega in
+    elim cases [
+      | inl same ↦ grind (get_or-set_same words j w 0 below, same)
+      | inr (inl low) ↦ grind (get_or-set-ne words j (i / 32) w 0)
+      | inr (inr high) ↦ grind (get_or-set-ne words j (i / 32) w 0)
+    ]
+
+-- What `1 << k` gives.
+pub one_bit : (k i : ℕ) → k < 32 → test_bit (1 * 2 ^ k % 2 ^ 32) i ≡ eqb i k
+one_bit k i below = grind (digit_laws, test_bit-mod-two-pow 32 (1 * 2 ^ k) i, test_bit-two-pow k i)
+
+-- The bit at `k` of the word at `j`.
+pub bit_at : (words : List ℕ) (j k : ℕ) → k < 32 → bit words (32 * j + k) ≡ test_bit (get_or words j 0) k
+bit_at words j k small =
+    let word : (32 * j + k) / 32 ≡ j = omega in
+    let place : (32 * j + k) % 32 ≡ k = omega in
+    ap (λ at. test_bit (get_or words at 0) ((32 * j + k) % 32)) word ∙ ap (test_bit (get_or words j 0)) place
+
+pub got : {words : List ℕ} {j w : ℕ} → j < length words → get_elem? words j ≡ some w → get_or words j 0 ≡ w
+got {words = words} {j = j} {w = w} inside e =
+    some-injective (get_or words j 0) w (sym (get_elem?-eq-get_or words 0 inside) ∙ e)
+
+-- A word after the others.
+pub bit_append : (words : List ℕ) (w i : ℕ)
+    → bit (words ++ [ w ]) i ≡ cond (eqb (i / 32) (length words)) (test_bit w (i % 32)) (bit words i)
+bit_append words w i =
+    let cases : (i / 32 < length words) ⊎ ((i / 32 ≡ length words) ⊎ (length words < i / 32)) = omega in
+    elim cases [
+      | inl low ↦
+          let no : eqb (i / 32) (length words) ≡ false = grind only (low) in
+          ap (λ v. test_bit v (i % 32)) (get_or-append words [ w ] 0 (i / 32) low)
+          ∙ ap (λ c. cond c (test_bit w (i % 32)) (bit words i)) (sym no)
+      | inr (inl same) ↦
+          let yes : eqb (i / 32) (length words) ≡ true = grind only (same) in
+          let first : i / 32 - length words ≡ 0 = omega only (same) in
+          ap (λ v. test_bit v (i % 32))
+            (get_or-append_right words [ w ] 0 (i / 32) (omega only (same)) ∙ ap (λ n. get_or [ w ] n 0) first)
+          ∙ ap (λ c. cond c (test_bit w (i % 32)) (bit words i)) (sym yes)
+      | inr (inr high) ↦
+          let no : eqb (i / 32) (length words) ≡ false = grind only (high) in
+          bit_beyond (words ++ [ w ]) i (omega only (high, length-append words [ w ]))
+          ∙ sym (bit_beyond words i (omega only (high)))
+          ∙ ap (λ c. cond c (test_bit w (i % 32)) (bit words i)) (sym no)
+    ]
+
+-- A bit has a word's place and a place in it.
+pub places : (f g : ℕ → Bool) → ((j k : ℕ) → k < 32 → f (32 * j + k) ≡ g (32 * j + k)) → (i : ℕ) → f i ≡ g i
+places f g same i =
+    let is : i ≡ 32 * (i / 32) + i % 32 = omega in
+    ap f is ∙ same (i / 32) (i % 32) omega ∙ ap g (sym is)

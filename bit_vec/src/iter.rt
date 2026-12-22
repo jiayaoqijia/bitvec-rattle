@@ -1,0 +1,227 @@
+// Copyright 2026 The bit-vec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The bits one by one, and the words.
+
+use crate::BitVec;
+use crate::words::BITS;
+use std::iter::FusedIterator;
+use std::marker::Model;
+use std::slice;
+
+#[inline]
+fn read(words: &[u32], i: usize) -> bool
+    requires { i < 32 * length words.now }
+    ensures { result ≡ specs.words.bit words.now i }
+{
+    words[i / BITS] >> (i % BITS) & 1 == 1
+}
+
+macro_rules! walk {
+    ([$($generics:tt)*] $Name:ty) => {
+        impl<$($generics)*> Iterator for $Name {
+            type Item = bool;
+
+            ghost next_gives = { specs.iter.Lifted specs.iter.YieldsFirst };
+            ghost remaining = { specs.remaining.from_first λ it. it };
+
+            #[inline]
+            fn next(&mut self) -> Option<bool> {
+                if self.front == self.back {
+                    return None;
+                }
+                let bit = read(&self.words, self.front);
+                self.front += 1;
+                Some(bit)
+            }
+
+            #[inline]
+            fn size_hint(&self) -> (usize, Option<usize>) {
+                (self.back - self.front, Some(self.back - self.front))
+            }
+        }
+
+        impl<$($generics)*> DoubleEndedIterator for $Name {
+            ghost next_back_gives = { specs.iter.Lifted specs.iter.YieldsLast };
+            ghost remaining_back = { specs.remaining.from_last λ it. it };
+
+            #[inline]
+            fn next_back(&mut self) -> Option<bool> {
+                if self.front == self.back {
+                    return None;
+                }
+                self.back -= 1;
+                Some(read(&self.words, self.back))
+            }
+        }
+
+        impl<$($generics)*> ExactSizeIterator for $Name {
+            ghost len_gives = { λ it len. len ≡ length it };
+
+            #[inline]
+            fn len(&self) -> usize {
+                self.back - self.front
+            }
+        }
+
+        impl<$($generics)*> FusedIterator for $Name {}
+    };
+}
+
+/// The bits from the first on. A contract sees the list of those that are left.
+pub struct Iter<'a> {
+    words: &'a [u32],
+    front: usize,
+    back: usize,
+
+    ghost inside: { front ≤ back × back ≤ 32 * length words.now },
+}
+
+impl<'a> Model for Iter<'a> {
+    ghost Value = { List Bool };
+    ghost Iter = { λ words front back. specs.words.window words.now front back };
+}
+
+impl<'a> Drop for Iter<'a> {
+    fn drop(&mut self);
+}
+
+/// The copy has the bits that are left.
+impl<'a> Clone for Iter<'a> {
+    ghost is_clone = { specs.clone.Equal };
+    ghost exact = { specs.clone.always };
+
+    #[inline]
+    fn clone(&self) -> Iter<'a> {
+        Iter { words: self.words, front: self.front, back: self.back }
+    }
+}
+
+walk!(['a] Iter<'a>);
+
+/// The same bits, of a vector that the iterator owns.
+pub struct IntoIter {
+    words: Vec<u32>,
+    front: usize,
+    back: usize,
+
+    ghost inside: { front ≤ back × back ≤ 32 * length words },
+}
+
+impl Model for IntoIter {
+    ghost Value = { List Bool };
+    ghost IntoIter = { λ words front back. specs.words.window words front back };
+}
+
+impl Drop for IntoIter {
+    fn drop(&mut self);
+}
+
+walk!([] IntoIter);
+
+/// The words, as `storage` shows them. A contract sees the list of those that are left.
+#[derive(Drop)]
+pub struct Blocks<'a> {
+    left: slice::Iter<'a, u32>,
+}
+
+impl<'a> Model for Blocks<'a> {
+    ghost Value = { List ℕ };
+    ghost Blocks = { λ left. left };
+}
+
+impl<'a> Clone for Blocks<'a> {
+    ghost is_clone = { specs.clone.Equal };
+    ghost exact = { specs.clone.always };
+
+    #[inline]
+    fn clone(&self) -> Blocks<'a> {
+        Blocks { left: self.left.clone() }
+    }
+}
+
+impl<'a> Iterator for Blocks<'a> {
+    type Item = u32;
+
+    ghost next_gives = { specs.iter.Lifted specs.iter.YieldsFirst };
+    ghost remaining = { specs.remaining.from_first λ it. it };
+
+    #[inline]
+    fn next(&mut self) -> Option<u32> {
+        match self.left.next() {
+            Some(word) => Some(*word),
+            None => None,
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.left.size_hint()
+    }
+}
+
+impl<'a> DoubleEndedIterator for Blocks<'a> {
+    ghost next_back_gives = { specs.iter.Lifted specs.iter.YieldsLast };
+    ghost remaining_back = { specs.remaining.from_last λ it. it };
+
+    #[inline]
+    fn next_back(&mut self) -> Option<u32> {
+        match self.left.next_back() {
+            Some(word) => Some(*word),
+            None => None,
+        }
+    }
+}
+
+impl<'a> ExactSizeIterator for Blocks<'a> {
+    ghost len_gives = { λ it len. len ≡ length it };
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.left.len()
+    }
+}
+
+impl<'a> FusedIterator for Blocks<'a> {}
+
+impl BitVec {
+    #[inline]
+    pub fn iter(&self) -> Iter<'_>
+        ensures { result ≡ self.now }
+    {
+        Iter { words: &self.storage, front: 0, back: self.nbits }
+    }
+
+    /// The words that `storage` shows, one by one.
+    #[inline]
+    pub fn blocks(&self) -> Blocks<'_>
+        ensures { result ≡ specs.words.words_of self.now }
+    {
+        Blocks { left: self.storage().iter() }
+    }
+}
+
+impl<'a> IntoIterator for &'a BitVec {
+    type Item = bool;
+    type IntoIter = Iter<'a>;
+
+    ghost into_iter_gives = { λ it made. made ≡ it.now };
+
+    #[inline]
+    fn into_iter(self) -> Iter<'a> {
+        self.iter()
+    }
+}
+
+impl IntoIterator for BitVec {
+    type Item = bool;
+    type IntoIter = IntoIter;
+
+    ghost into_iter_gives = { λ it made. made ≡ it };
+
+    #[inline]
+    fn into_iter(self) -> IntoIter {
+        let BitVec { storage, nbits } = self;
+        IntoIter { words: storage, front: 0, back: nbits }
+    }
+}

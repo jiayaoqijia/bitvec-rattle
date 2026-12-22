@@ -1,0 +1,93 @@
+-- Copyright 2026 The bitvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `&=`, `|=` and `^=` join the words of one vector with those of the other, cut or with zeros added to the same
+-- length. These lemmas say that this gives the bits of `zipped`.
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.bit_vec.specs use has, joined
+from Rattle.bit_vec.specs.Lemmas.Bits use has_append, has_joined, has_replicate, has_take, length_joined, same_list
+from Rattle.bitvec.specs use resized, zipped
+from native.Bool use ltb
+from native.List use get_or, length, length-append, length-replicate, length-take, replicate, take, take_of_length-le
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub zipped_length : (f : Bool → Bool → Bool) (xs ys : List Bool) (n : ℕ) → length (zipped f xs ys n) ≡ n
+zipped_length _ _ _ zero = refl
+zipped_length f xs ys (suc n) =
+    grind (length-append (zipped f xs ys n) [ f (has xs n) (has ys n) ], zipped_length f xs ys n)
+
+pub zipped_has : (f : Bool → Bool → Bool) (xs ys : List Bool) (n i : ℕ) → i < n
+    → has (zipped f xs ys n) i ≡ f (has xs i) (has ys i)
+zipped_has _ _ _ zero _ never = absurd (omega only (never))
+zipped_has f xs ys (suc n) i below =
+    let front = zipped f xs ys n in
+    let len : length front ≡ n = zipped_length f xs ys n in
+    let cases : (i < n) ⊎ (n ≤ i) = omega in
+    has_append front [ f (has xs n) (has ys n) ] i ∙ elim cases [
+      | inl lt ↦
+          let yes : ltb i (length front) ≡ true = grind only (lt, len) in
+          ap (λ c. cond c (has front i) (has [ f (has xs n) (has ys n) ] (i - length front))) yes
+          ∙ zipped_has f xs ys n i lt
+      | inr ge ↦
+          let at : i ≡ n = omega only (ge, below) in
+          let no : ltb i (length front) ≡ false = grind only (ge, len) in
+          let zero_at : i - length front ≡ 0 = omega only (ge, below, len) in
+          ap (λ c. cond c (has front i) (has [ f (has xs n) (has ys n) ] (i - length front))) no
+          ∙ ap (λ k. has [ f (has xs n) (has ys n) ] k) zero_at
+          ∙ ap (λ k. f (has xs k) (has ys k)) (sym at)
+    ]
+
+pub resized_length : (bits : List Bool) (n : ℕ) → length (resized bits n) ≡ n
+resized_length bits n =
+    grind (length-append (take n bits) (replicate (n - length bits) false), length-take n bits,
+        length-replicate (n - length bits) false)
+
+pub resized_has : (bits : List Bool) (n i : ℕ) → i < n → has (resized bits n) i ≡ has bits i
+resized_has bits n i below =
+    let cases : (i < length bits) ⊎ (length bits ≤ i) = omega in
+    let front = take n bits in
+    let flen : length front ≡ min n (length bits) = length-take n bits in
+    has_append front (replicate (n - length bits) false) i ∙ elim cases [
+      | inl lt ↦
+          let yes : ltb i (length front) ≡ true = grind only (lt, below, flen) in
+          ap (λ c. cond c (has front i) (has (replicate (n - length bits) false) (i - length front))) yes
+          ∙ has_take n bits i ∙ ap (λ c. c && has bits i) (let e : ltb i n ≡ true = grind only (below) in e)
+      | inr ge ↦
+          let no : ltb i (length front) ≡ false = grind only (ge, flen) in
+          ap (λ c. cond c (has front i) (has (replicate (n - length bits) false) (i - length front))) no
+          ∙ has_replicate (n - length bits) false (i - length front) (omega only (ge, below, flen))
+          ∙ sym (past bits i ge)
+    ]
+  where
+    past : (xs : List Bool) (k : ℕ) → length xs ≤ k → has xs k ≡ false
+    past [] _ _ = refl
+    past (x ∷ xs) zero never = absurd (grind only (never))
+    past (x ∷ xs) (suc k) ge = past xs k (grind only (ge))
+
+-- Joining with the resized other gives `zipped`.
+pub joined_resized : (f : Bool → Bool → Bool) (xs ys : List Bool)
+    → joined f xs (resized ys (length xs)) ≡ zipped f xs ys (length xs)
+joined_resized f xs ys =
+    let mask = resized ys (length xs) in
+    let mlen = resized_length ys (length xs) in
+    same_list _ _
+      (grind (length_joined f xs mask, mlen, zipped_length f xs ys (length xs)))
+      (λ i below.
+         let lt : i < length xs = grind (below, length_joined f xs mask, mlen) in
+         has_joined f xs mask i lt (omega only (lt, mlen))
+         ∙ ap (f (has xs i)) (resized_has ys (length xs) i lt)
+         ∙ sym (zipped_has f xs ys (length xs) i lt))
+
+-- Cutting a longer list, or adding zeros to a shorter one, resizes it.
+pub cut_resized : (bits : List Bool) (n : ℕ) → n < length bits → take n bits ≡ resized bits n
+unfolding replicate
+cut_resized bits n lt =
+    sym (ap (λ k. take n bits ++ replicate k false) (let e : n - length bits ≡ 0 = omega only (lt) in e)
+      ∙ append-nil (take n bits))
+
+pub grown_resized : (bits : List Bool) (n : ℕ) → length bits ≤ n
+    → bits ++ replicate (n - length bits) false ≡ resized bits n
+grown_resized bits n le = ap (λ b. b ++ replicate (n - length bits) false) (sym (take_of_length-le _ le))

@@ -1,0 +1,188 @@
+// Copyright 2026 The bitvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The crate's `&mut BitSlice<T, O>`: a view of the bits of words lent for writing, from a bit `start` on and `len`
+//! bits long. A contract sees the lent words, with what they hold now (`.old`) and at the end of the loan (`.new`),
+//! and the start and the length. Each write states all the bits of the words afterwards: the ones inside the view are
+//! the new ones, and every other bit of the memory is as it was.
+
+use crate::order::{BitOrder, BitStore};
+use crate::slice::{target, BitSlice};
+use std::marker::{Model, PhantomData};
+
+#[derive(Drop)]
+#[keyed_by(BitStore, BitOrder)]
+pub struct BitSliceMut<'a, T: BitStore, O: BitOrder> {
+    words: &'a mut [T],
+    start: usize,
+    len: usize,
+    order: PhantomData<O>,
+    ghost inside: { start + len ≤ T-BitStore.width * length words.old },
+    ghost fits: { start + len < 2 ^ 64 },
+}
+
+impl<'a, T: BitStore, O: BitOrder> Model for BitSliceMut<'a, T, O> {
+    ghost Value = { specs.MutValue (List T) × ℕ × ℕ };
+    ghost BitSliceMut = { λ words start len order. (words, start, len) };
+}
+
+/// All the bits of the words, in the order `O`, for writing: the crate's `view_bits_mut`. It panics if they are more
+/// than a `usize` counts.
+pub fn view_bits_mut<T: BitStore, O: BitOrder>(words: &mut [T]) -> BitSliceMut<'_, T, O>
+    ensures { (result.0 ≡ words) × (result.1 ≡ 0) × (result.2 ≡ T-BitStore.width * length words.old) }
+    ensures fits { T-BitStore.width * length words.old < 2 ^ 64 }
+    panics_only_if { (2 ^ 64 ≤ T-BitStore.width * length words.old) ⊎ bounds-panic }
+{
+    let width = T::width();
+    assert!(words.len() <= usize::MAX / width, "too many words to view as bits");
+    let len = width * words.len();
+    BitSliceMut { words, start: 0, len, order: PhantomData }
+}
+
+impl<'a, T: BitStore, O: BitOrder> BitSliceMut<'a, T, O> {
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ self.now.2 }
+    {
+        self.len
+    }
+
+    /// The bits of the view, as they are now, to read.
+    pub fn as_bitslice(&self) -> BitSlice<'_, T, O>
+        ensures {
+            result ≡ (specs.view (specs.reader T-BitStore.width T-BitStore.digit_of O-BitOrder.place self.now.0.old)
+                self.now.1 self.now.2, self.now.1 % T-BitStore.width)
+        }
+    {
+        BitSlice::of_words(&*self.words, self.start, self.len)
+    }
+
+    /// The bits from `from` to before `to`, for writing: the crate's `&mut bits[from..to]`. It panics unless
+    /// `from ≤ to ≤ len`.
+    pub fn slice(self, from: usize, to: usize) -> BitSliceMut<'a, T, O>
+        ensures { (result.0 ≡ self.0) × (result.1 ≡ self.1 + from) × (result.2 ≡ to - from) }
+        ensures inside { from ≤ to × to ≤ self.2 }
+        panics_only_if { to < from ⊎ self.2 < to }
+    {
+        assert!(from <= to && to <= self.len, "range out of bounds");
+        let BitSliceMut { words, start, len: _, order } = self;
+        BitSliceMut { words, start: start + from, len: to - from, order }
+    }
+
+    /// Writes bit `at` of the words, which is inside the view.
+    #[never_panics]
+    fn put(&mut self, at: usize, value: bool)
+        requires { self.old.1 ≤ at × at < self.old.1 + self.old.2 }
+        ensures {
+            (self.new.0.new ≡ self.old.0.new) × (self.new.1 ≡ self.old.1) × (self.new.2 ≡ self.old.2)
+            × (length self.new.0.old ≡ length self.old.0.old)
+            × (specs.whole T-BitStore.width T-BitStore.digit_of O-BitOrder.place self.new.0.old
+               ≡ specs.set (specs.whole T-BitStore.width T-BitStore.digit_of O-BitOrder.place self.old.0.old) at value)
+        }
+    {
+        let width = T::width();
+        let j = at / width;
+        let word = self.words[j];
+        self.words[j] = word.with_digit(O::at(width, at % width), value);
+    }
+
+    /// Sets the bit at `index` of the view: the crate's `set`. It panics if `index` is past the end.
+    pub fn set(&mut self, index: usize, value: bool)
+        ensures {
+            (self.new.0.new ≡ self.old.0.new) × (self.new.1 ≡ self.old.1) × (self.new.2 ≡ self.old.2)
+            × (length self.new.0.old ≡ length self.old.0.old)
+            × (specs.whole T-BitStore.width T-BitStore.digit_of O-BitOrder.place self.new.0.old
+               ≡ specs.set (specs.whole T-BitStore.width T-BitStore.digit_of O-BitOrder.place self.old.0.old)
+                   (self.old.1 + index) value)
+        }
+        panics_only_if { (self.old.2 ≤ index) ⊎ bounds-panic }
+    {
+        assert!(index < self.len, "index out of bounds");
+        self.put(self.start + index, value);
+    }
+
+    /// Sets every bit of the view to `value`: the crate's `fill`.
+    pub fn fill(&mut self, value: bool)
+        ensures {
+            (self.new.0.new ≡ self.old.0.new) × (self.new.1 ≡ self.old.1) × (self.new.2 ≡ self.old.2)
+            × (length self.new.0.old ≡ length self.old.0.old)
+            × (specs.whole T-BitStore.width T-BitStore.digit_of O-BitOrder.place self.new.0.old
+               ≡ specs.spliced (specs.whole T-BitStore.width T-BitStore.digit_of O-BitOrder.place self.old.0.old) self.old.1 (specs.table self.old.2 (λ _. value)))
+        }
+    {
+        let mut i = 0;
+        while i < self.len {
+            let at = self.start + i;
+            self.put(at, value);
+            i += 1;
+        }
+    }
+
+    /// Copies the bits of `src` into the view, which need not start where `src` does in its word: the crate's
+    /// `copy_from_bitslice`. It panics unless the two have as many bits.
+    pub fn copy_from_bitslice<U: BitStore, P: BitOrder>(&mut self, src: &BitSlice<'_, U, P>)
+        ensures {
+            (self.new.0.new ≡ self.old.0.new) × (self.new.1 ≡ self.old.1) × (self.new.2 ≡ self.old.2)
+            × (length self.new.0.old ≡ length self.old.0.old)
+            × (specs.whole T-BitStore.width T-BitStore.digit_of O-BitOrder.place self.new.0.old
+               ≡ specs.spliced (specs.whole T-BitStore.width T-BitStore.digit_of O-BitOrder.place self.old.0.old) self.old.1 (src.now.0))
+        }
+        panics_only_if { (length src.now.0 ≢ self.old.2) ⊎ bounds-panic }
+    {
+        assert!(src.len() == self.len, "copying between bit-slices requires equal lengths");
+        let mut i = 0;
+        while i < self.len {
+            let at = self.start + i;
+            self.put(at, src.bit(i));
+            i += 1;
+        }
+    }
+
+    /// The crate's `BitField::store_le` from a `u64`: the inverse of `load_le`, see `specs.target`. It panics if the view
+    /// has no bits or more than 64.
+    pub fn store_le(&mut self, value: u64)
+        ensures {
+            (self.new.0.new ≡ self.old.0.new) × (self.new.1 ≡ self.old.1) × (self.new.2 ≡ self.old.2)
+            × (length self.new.0.old ≡ length self.old.0.old)
+            × (specs.whole T-BitStore.width T-BitStore.digit_of O-BitOrder.place self.new.0.old
+               ≡ specs.spliced (specs.whole T-BitStore.width T-BitStore.digit_of O-BitOrder.place self.old.0.old) self.old.1 (specs.table self.old.2 (λ i. specs.test_bit value (specs.target O-BitOrder.msb_first false T-BitStore.width (self.old.1 % T-BitStore.width) self.old.2 i))))
+        }
+        panics_only_if { ((self.old.2 ≡ 0) ⊎ (64 < self.old.2)) ⊎ bounds-panic }
+    {
+        assert!(0 < self.len && self.len <= 64, "cannot store a u64 in this many bits");
+        let width = T::width();
+        let head = self.start % width;
+        let msb = O::msb_first();
+        let mut i = 0;
+        while i < self.len {
+            let digit = target(msb, false, width, head, self.len, i);
+            let at = self.start + i;
+            self.put(at, (value >> digit) & 1 == 1);
+            i += 1;
+        }
+    }
+
+    /// The crate's `BitField::store_be` from a `u64`: the inverse of `load_be`, see `specs.target`. It panics if the view
+    /// has no bits or more than 64.
+    pub fn store_be(&mut self, value: u64)
+        ensures {
+            (self.new.0.new ≡ self.old.0.new) × (self.new.1 ≡ self.old.1) × (self.new.2 ≡ self.old.2)
+            × (length self.new.0.old ≡ length self.old.0.old)
+            × (specs.whole T-BitStore.width T-BitStore.digit_of O-BitOrder.place self.new.0.old
+               ≡ specs.spliced (specs.whole T-BitStore.width T-BitStore.digit_of O-BitOrder.place self.old.0.old) self.old.1 (specs.table self.old.2 (λ i. specs.test_bit value (specs.target O-BitOrder.msb_first true T-BitStore.width (self.old.1 % T-BitStore.width) self.old.2 i))))
+        }
+        panics_only_if { ((self.old.2 ≡ 0) ⊎ (64 < self.old.2)) ⊎ bounds-panic }
+    {
+        assert!(0 < self.len && self.len <= 64, "cannot store a u64 in this many bits");
+        let width = T::width();
+        let head = self.start % width;
+        let msb = O::msb_first();
+        let mut i = 0;
+        while i < self.len {
+            let digit = target(msb, true, width, head, self.len, i);
+            let at = self.start + i;
+            self.put(at, (value >> digit) & 1 == 1);
+            i += 1;
+        }
+    }
+}

@@ -1,0 +1,126 @@
+-- Copyright 2026 The bitvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.bit_vec.contracts use BitVec-read-Hidden
+from Rattle.bitvec.crate.given use
+    impl-BitVec-5-first-given, impl-BitVec-5-last-given,
+    slice-impl-BitSlice-a-T-O-count_ones-given, slice-impl-BitSlice-a-T-O-eq-given, slice-impl-BitSlice-a-T-O-to_bitvec-given,
+    slice-impl-BitSlice-a-T-O-indices-given, slice-impl-BitSlice-a-T-O-load-given,
+    mutable-impl-BitSliceMut-a-T-O-fill-given, mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-given,
+    mutable-impl-BitSliceMut-a-T-O-store_le-given, mutable-impl-BitSliceMut-a-T-O-store_be-given
+from Rattle.bitvec.specs use and, first_in, first_index, last_below, last_index, or, xor, zipped
+from RattleGenerated.Prelude use length, take, drop, ℕ, ◌≡◌, ◌≤◌, ◌-◌, ◌<◌, ◌+◌
+from Rattle.bit_vec.specs.Words use words_of
+from std.Bool use cond
+from Rattle.bitvec.specs use has, indices_below, ones, field, packed
+from RattleGenerated.Prelude use ◌^◌, ◌++◌, ◌%◌, true, false
+from Rattle.bitvec.specs use whole, table, test_bit, target
+
+abbrev pub impl-BitVec-5-first {𝓁} : impl-BitVec-5-first-given {𝓁, _}
+impl-BitVec-5-first = record {
+  loop-i = λ now. (now.i ≤ now.len) × (now.len ≡ length now.self.now)
+      × (first_index now.bit now.self.now ≡ first_in now.bit now.self.now now.i (now.len - now.i))
+      × (now.words.now ≡ words_of now.self.now) × (now.skip ≡ cond now.bit 0 4294967295);
+  loop-i-measure = λ now. now.len - now.i;
+}
+
+abbrev pub impl-BitVec-5-last {𝓁} : impl-BitVec-5-last-given {𝓁, _}
+impl-BitVec-5-last = record {
+  loop-i = λ now. (now.i ≤ length now.self.now) × (last_index now.bit now.self.now ≡ last_below now.bit now.self.now now.i);
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub slice-impl-BitSlice-a-T-O-count_ones {𝓁} : (g : _) → slice-impl-BitSlice-a-T-O-count_ones-given {𝓁, _} g
+slice-impl-BitSlice-a-T-O-count_ones _ = record {
+  loop-i = λ now. (now.i ≤ length now.self.now.0) × (now.fields_of-self.len ≡ length now.self.now.0)
+      × (now.count + ones (drop now.i now.self.now.0) ≡ ones now.self.now.0) × (now.count ≤ now.i);
+  loop-i-measure = λ now. now.fields_of-self.len - now.i;
+}
+
+abbrev pub slice-impl-BitSlice-a-T-O-eq {𝓁} : (g : _) → slice-impl-BitSlice-a-T-O-eq-given {𝓁, _} g
+slice-impl-BitSlice-a-T-O-eq _ = record {
+  loop-i = λ now. (now.i ≤ length now.self.now.0) × (now.fields_of-self.len ≡ length now.self.now.0)
+      × (length now.self.now.0 ≡ length now.other.now.0)
+      × ((k : ℕ) → k < now.i → has now.self.now.0 k ≡ has now.other.now.0 k);
+  loop-i-measure = λ now. now.fields_of-self.len - now.i;
+}
+
+abbrev pub slice-impl-BitSlice-a-T-O-to_bitvec {𝓁} : ⦃the-BitVec-read : BitVec-read-Hidden {𝓁}⦄ → (g : _) → slice-impl-BitSlice-a-T-O-to_bitvec-given {𝓁, _} g
+slice-impl-BitSlice-a-T-O-to_bitvec _ = record {
+  loop-i = λ now. (now.i ≤ length now.self.now.0) × (now.fields_of-self.len ≡ length now.self.now.0)
+      × (now.out ≡ take now.i now.self.now.0);
+  loop-i-measure = λ now. now.fields_of-self.len - now.i;
+}
+
+abbrev pub slice-impl-BitSlice-a-T-O-indices {𝓁} : (g : _) → slice-impl-BitSlice-a-T-O-indices-given {𝓁, _} g
+slice-impl-BitSlice-a-T-O-indices _ = record {
+  loop-i = λ now. (now.i ≤ length now.self.now.0) × (now.fields_of-self.len ≡ length now.self.now.0)
+      × (now.out ≡ indices_below now.bit now.self.now.0 now.i) × (length now.out ≤ now.i);
+  loop-i-measure = λ now. now.fields_of-self.len - now.i;
+}
+
+abbrev pub slice-impl-BitSlice-a-T-O-load {𝓁} : (g : _) → slice-impl-BitSlice-a-T-O-load-given {𝓁, _} g
+slice-impl-BitSlice-a-T-O-load g = record {
+  loop-k = λ now. (now.k ≤ length now.self.now.0) × (now.fields_of-self.len ≡ length now.self.now.0)
+      × (now.acc ≡ packed (field g.O-BitOrder.msb_first now.be g.T-BitStore.width now.self.now.1 now.self.now.0) now.k)
+      × (now.power ≡ 2 ^ now.k) × (length now.self.now.0 ≤ 64)
+      × (now.width ≡ g.T-BitStore.width) × (now.head ≡ now.self.now.1) × (now.msb ≡ g.O-BitOrder.msb_first)
+      × (now.head ≤ now.fields_of-self.start);
+  loop-k-measure = λ now. now.fields_of-self.len - now.k;
+}
+
+-- The words outside the view are as they were, and so are the bits of the view from bit `i` on.
+abbrev pub mutable-impl-BitSliceMut-a-T-O-fill {𝓁} : (g : _) → mutable-impl-BitSliceMut-a-T-O-fill-given {𝓁, _} g
+mutable-impl-BitSliceMut-a-T-O-fill g = record {
+  loop-i = λ now. (now.self.old.0.new ≡ now.args.self.old.0.new) × (now.self.old.1 ≡ now.args.self.old.1)
+      × (now.self.old.2 ≡ now.args.self.old.2) × (length now.self.old.0.old ≡ length now.args.self.old.0.old)
+      × (now.i ≤ now.self.old.2)
+      × (whole g.T-BitStore.width g.T-BitStore.digit_of g.O-BitOrder.place now.self.old.0.old
+         ≡ take now.args.self.old.1 (whole g.T-BitStore.width g.T-BitStore.digit_of g.O-BitOrder.place now.args.self.old.0.old) ++ table now.i (λ _. now.value)
+           ++ drop (now.args.self.old.1 + now.i) (whole g.T-BitStore.width g.T-BitStore.digit_of g.O-BitOrder.place now.args.self.old.0.old));
+  loop-i-measure = λ now. now.self.2 - now.i;
+}
+
+-- The words outside the view are as they were, and so are the bits of the view from bit `i` on.
+abbrev pub mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice {𝓁} : (g : _) → mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-given {𝓁, _} g
+mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice g = record {
+  loop-i = λ now. (now.self.old.0.new ≡ now.args.self.old.0.new) × (now.self.old.1 ≡ now.args.self.old.1)
+      × (now.self.old.2 ≡ now.args.self.old.2) × (length now.self.old.0.old ≡ length now.args.self.old.0.old)
+      × (now.i ≤ now.self.old.2)
+      × (length now.src.now.0 ≡ now.self.old.2)
+      × (whole g.T-BitStore.width g.T-BitStore.digit_of g.O-BitOrder.place now.self.old.0.old
+         ≡ take now.args.self.old.1 (whole g.T-BitStore.width g.T-BitStore.digit_of g.O-BitOrder.place now.args.self.old.0.old) ++ table now.i (λ k. has now.src.now.0 k)
+           ++ drop (now.args.self.old.1 + now.i) (whole g.T-BitStore.width g.T-BitStore.digit_of g.O-BitOrder.place now.args.self.old.0.old));
+  loop-i-measure = λ now. now.self.2 - now.i;
+}
+
+-- The words outside the view are as they were, and so are the bits of the view from bit `i` on.
+abbrev pub mutable-impl-BitSliceMut-a-T-O-store_le {𝓁} : (g : _) → mutable-impl-BitSliceMut-a-T-O-store_le-given {𝓁, _} g
+mutable-impl-BitSliceMut-a-T-O-store_le g = record {
+  loop-i = λ now. (now.self.old.0.new ≡ now.args.self.old.0.new) × (now.self.old.1 ≡ now.args.self.old.1)
+      × (now.self.old.2 ≡ now.args.self.old.2) × (length now.self.old.0.old ≡ length now.args.self.old.0.old)
+      × (now.i ≤ now.self.old.2)
+      × (now.width ≡ g.T-BitStore.width) × (now.head ≡ now.args.self.old.1 % g.T-BitStore.width)
+      × (now.msb ≡ g.O-BitOrder.msb_first) × (0 < now.self.old.2) × (now.self.old.2 ≤ 64)
+      × (whole g.T-BitStore.width g.T-BitStore.digit_of g.O-BitOrder.place now.self.old.0.old
+         ≡ take now.args.self.old.1 (whole g.T-BitStore.width g.T-BitStore.digit_of g.O-BitOrder.place now.args.self.old.0.old) ++ table now.i (λ k. test_bit now.value (target g.O-BitOrder.msb_first false g.T-BitStore.width (now.args.self.old.1 % g.T-BitStore.width) now.args.self.old.2 k))
+           ++ drop (now.args.self.old.1 + now.i) (whole g.T-BitStore.width g.T-BitStore.digit_of g.O-BitOrder.place now.args.self.old.0.old));
+  loop-i-measure = λ now. now.self.2 - now.i;
+}
+
+-- The words outside the view are as they were, and so are the bits of the view from bit `i` on.
+abbrev pub mutable-impl-BitSliceMut-a-T-O-store_be {𝓁} : (g : _) → mutable-impl-BitSliceMut-a-T-O-store_be-given {𝓁, _} g
+mutable-impl-BitSliceMut-a-T-O-store_be g = record {
+  loop-i = λ now. (now.self.old.0.new ≡ now.args.self.old.0.new) × (now.self.old.1 ≡ now.args.self.old.1)
+      × (now.self.old.2 ≡ now.args.self.old.2) × (length now.self.old.0.old ≡ length now.args.self.old.0.old)
+      × (now.i ≤ now.self.old.2)
+      × (now.width ≡ g.T-BitStore.width) × (now.head ≡ now.args.self.old.1 % g.T-BitStore.width)
+      × (now.msb ≡ g.O-BitOrder.msb_first) × (0 < now.self.old.2) × (now.self.old.2 ≤ 64)
+      × (whole g.T-BitStore.width g.T-BitStore.digit_of g.O-BitOrder.place now.self.old.0.old
+         ≡ take now.args.self.old.1 (whole g.T-BitStore.width g.T-BitStore.digit_of g.O-BitOrder.place now.args.self.old.0.old) ++ table now.i (λ k. test_bit now.value (target g.O-BitOrder.msb_first true g.T-BitStore.width (now.args.self.old.1 % g.T-BitStore.width) now.args.self.old.2 k))
+           ++ drop (now.args.self.old.1 + now.i) (whole g.T-BitStore.width g.T-BitStore.digit_of g.O-BitOrder.place now.args.self.old.0.old));
+  loop-i-measure = λ now. now.self.2 - now.i;
+}

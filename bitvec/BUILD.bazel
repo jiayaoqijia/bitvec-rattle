@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "bitvec",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rattle//library/std",
+        "//bit_vec",
+    ],
+)

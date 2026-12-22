@@ -1,0 +1,146 @@
+-- Copyright 2026 The bitvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The bits of a view, one at a time: how many there are, which ones, and the views inside a view.
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use bit_and-one, test_bit, test_bit-div-two-pow, two-pow-le-two-pow
+from native.Nat use pow-succ'
+from std.Option use Option, none, some
+from Rattle.bit_vec.specs use equal, has
+from Rattle.bit_vec.specs.Lemmas.Bits use bit_at, got, has_drop, has_take, same_list, table_has, table_length
+from Rattle.bit_vec.specs.Lemmas.Order use same_bits, words_have
+from Rattle.bit_vec.specs.Words use bit, packed, table, words_of
+from Rattle.bitvec.specs use reader, view
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.Bits use zero-test_bit
+from std.Logic use ◌⊎◌
+from native.List use get_elem?-eq-get_or, get_or-eq_default
+from RattleGenerated.Prelude use inl, inr
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, length-drop, length-take, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub view_length : (f : ℕ → Bool) (start len : ℕ) → length (view f start len) ≡ len
+unfolding view
+view_length f start len = table_length len (λ i. f (start + i))
+
+pub view_has : (f : ℕ → Bool) (start len i : ℕ) → i < len → has (view f start len) i ≡ f (start + i)
+unfolding view
+view_has f start len i below = table_has len (λ i. f (start + i)) false i below
+
+pub view_take : (f : ℕ → Bool) (start len k : ℕ) → k ≤ len → take k (view f start len) ≡ view f start k
+view_take f start len k small =
+    same_list _ _
+      (grind (length-take k (view f start len), view_length f start len, view_length f start k))
+      (λ i below.
+         let lt : i < k = grind (below, length-take k (view f start len), view_length f start len) in
+         let lead : ltb i k ≡ true = grind only (lt) in
+         has_take k (view f start len) i
+         ∙ ap (λ c. c && has (view f start len) i) lead
+         ∙ view_has f start len i (omega only (lt, small))
+         ∙ sym (view_has f start k i lt))
+
+pub view_drop : (f : ℕ → Bool) (start len k : ℕ) → k ≤ len
+    → drop k (view f start len) ≡ view f (start + k) (len - k)
+view_drop f start len k small =
+    same_list _ _
+      (grind (length-drop k (view f start len), view_length f start len, view_length f (start + k) (len - k)))
+      (λ i below.
+         let lt : i < len - k = grind (below, length-drop k (view f start len), view_length f start len) in
+         has_drop k (view f start len) i
+         ∙ view_has f start len (k + i) (omega only (lt, small))
+         ∙ ap (f) {x = start + (k + i)} {y = (start + k) + i} omega
+         ∙ sym (view_has f (start + k) (len - k) i lt))
+
+-- The view of all the words of a list of bits is that list.
+pub view_whole : (bits : List Bool) → view (bit (words_of bits)) 0 (length bits) ≡ bits
+view_whole bits =
+    same_list _ _ (view_length (bit (words_of bits)) 0 (length bits))
+      (λ i below.
+         let lt : i < length bits = grind (below, view_length (bit (words_of bits)) 0 (length bits)) in
+         view_has (bit (words_of bits)) 0 (length bits) i lt
+         ∙ ap (bit (words_of bits)) {x = 0 + i} {y = i} omega
+         ∙ words_have bits i)
+
+-- The view of a slice of a view.
+pub view_slice : (f : ℕ → Bool) (start len from to : ℕ) → from ≤ to → to ≤ len
+    → take (to - from) (drop from (view f start len)) ≡ view f (start + from) (to - from)
+view_slice f start len from to ft tl =
+    ap (take (to - from)) (view_drop f start len from (omega only (ft, tl)))
+    ∙ view_take f (start + from) (len - from) (to - from) (omega only (ft, tl))
+
+-- How many words a list of bits has.
+pub words_length : (bits : List Bool) → length (words_of bits) ≡ (length bits + 31) / 32
+unfolding words_of
+words_length bits = table_length _ _
+
+-- The length of a view, from an equation that names it.
+pub len_of : {s : List Bool} (f : ℕ → Bool) (start len : ℕ) → s ≡ view f start len → length s ≡ len
+len_of f start len e = ap length e ∙ view_length f start len
+
+-- Reading one bit of a word, as bit-vec-rattle does.
+pub read_bit : (v k : ℕ) → eqb (bit_and (v / 2 ^ k) 1) 1 ≡ test_bit v k
+read_bit v k =
+    ap (λ d. eqb d 1)
+        (bit_and-one (v / 2 ^ k)
+          ∙ ap (λ x. cond x 1 0)
+              (test_bit-div-two-pow k v 0 ∙ ap (test_bit v) (let e : k + 0 ≡ k = omega in e)))
+    ∙ by_cases (test_bit v k)
+  where
+    by_cases : (b : Bool) → eqb (cond b 1 0) 1 ≡ b
+    by_cases true = refl
+    by_cases false = refl
+
+pub word_bit : {words : List ℕ} {j v : ℕ} → get_elem? words j ≡ some v → j < length words
+    → (k : ℕ) → k < 32 → test_bit v k ≡ bit words (32 * j + k)
+word_bit {words = words} {j = j} is here k small =
+    ap (λ w. test_bit w k) (sym (got {words = words} here is)) ∙ sym (bit_at words j k small)
+
+-- The list after dropping `i` of its bits.
+pub drop_step : (bits : List Bool) (i : ℕ) → i < length bits → drop i bits ≡ has bits i ∷ drop (suc i) bits
+drop_step [] _ never = absurd (grind only (never))
+drop_step (b ∷ bits) zero _ = refl
+drop_step (b ∷ bits) (suc i) below = drop_step bits i (grind only (below))
+
+-- The list of the first `i + 1` bits.
+pub take_step : (bits : List Bool) (i : ℕ) → i < length bits → take (suc i) bits ≡ take i bits ++ [ has bits i ]
+take_step [] _ never = absurd (grind only (never))
+take_step (b ∷ bits) zero _ = refl
+take_step (b ∷ bits) (suc i) below = ap (λ rest. b ∷ rest) (take_step bits i (grind only (below)))
+
+-- Two lists that differ are not equal.
+pub not_equal : (xs ys : List Bool) → ((xs ≡ ys) → ⊥) → equal xs ys ≡ false
+not_equal xs ys differ = go (equal xs ys) refl
+  where
+    go : (b : Bool) → equal xs ys ≡ b → equal xs ys ≡ false
+    go false e = e
+    go true e = absurd (differ (same_bits xs ys e))
+
+-- A number of `count` bits is below `2 ^ count`.
+pub packed_below : (f : ℕ → Bool) (count : ℕ) → packed f count < 2 ^ count
+packed_below _ zero = omega
+packed_below f (suc count) = grind (packed_below f count, pow-succ' 2 count)
+
+-- Words of 32 bits, the first bit lowest, read as bit-vec-rattle reads them.
+pub reader_bit : (words : List ℕ) (k : ℕ) → reader 32 (λ x p. test_bit x p) (λ _ i. i) words k ≡ bit words k
+reader_bit words k = by (get_elem? words (k / 32)) refl
+  where
+    by : (o : Option ℕ) → get_elem? words (k / 32) ≡ o
+        → reader 32 (λ x p. test_bit x p) (λ _ i. i) words k ≡ bit words k
+    by none e =
+        let cases : (k / 32 < length words) ⊎ (length words ≤ k / 32) = omega in
+        let past : length words ≤ k / 32 = elim cases [
+          | inl inside ↦ absurd (cc only (e, get_elem?-eq-get_or words 0 inside))
+          | inr outside ↦ omega only (outside)
+        ] in
+        rw e (sym (ap (λ w. test_bit w (k % 32)) (get_or-eq_default words 0 past) ∙ zero-test_bit (k % 32)))
+    by (some w) e = rw e (ap (λ v. test_bit v (k % 32)) (sym (got (at_bound words (k / 32) e) e)))
+
+-- A bit of a view, read off its word.
+pub view_at : {T : Type 0} {s : List Bool} {w : ℕ} {d : T → ℕ → Bool} {p : ℕ → ℕ → ℕ} {words : List T} {start len : ℕ}
+    → s ≡ view (reader w d p words) start len → (i : ℕ) → i < len → (x : T)
+    → get_elem? words ((start + i) / w) ≡ some x → has s i ≡ d x (p w ((start + i) % w))
+view_at {w = w} {d = d} {p = p} {words = words} {start = start} {len = len} e i below x got =
+    ap (λ t. has t i) e ∙ view_has (reader w d p words) start len i below ∙ rw got refl

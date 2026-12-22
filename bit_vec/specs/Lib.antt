@@ -1,0 +1,99 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each operation does to a list of bits. A `BitVec` is that list, with the bit at 0 first. Nothing here speaks of
+-- words: for these, see Words.antt.
+pub mod Bytes
+pub mod Lemmas
+pub mod Words
+pub use Rattle.bit_vec.specs.Bytes as bytes
+pub use Rattle.bit_vec.specs.Words as words
+pub use Rattle.core.specs.Sequences.Array as array
+pub use Rattle.core.specs.Traits.Clone as clone
+pub use Rattle.core.specs.Traits.Cmp as cmp
+pub use Rattle.core.specs.Traits.Hash as hash
+pub use Rattle.core.specs.Traits.Iterator as iter
+pub use Rattle.core.specs.Traits.Iterator.Remaining as remaining
+pub use Rattle.std.specs.Fmt as fmt
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.List use get_or, length, replicate, set
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌∷◌
+
+pub from native.List use get_elem?, replicate, set
+pub from std.List use map
+
+-- The bit at an index, or `false` past the end.
+abbrev pub has : List Bool → ℕ → Bool
+has bits i = get_or bits i false
+
+-- ---- One list
+
+-- How many bits are 1.
+abbrev pub ones : List Bool → ℕ
+ones [] = 0
+ones (b ∷ rest) = cond b 1 0 + ones rest
+
+abbrev pub zeros : List Bool → ℕ
+zeros [] = 0
+zeros (b ∷ rest) = cond b 0 1 + zeros rest
+
+abbrev pub every : List Bool → Bool
+every [] = true
+every (b ∷ rest) = b && every rest
+
+abbrev pub some : List Bool → Bool
+some [] = false
+some (b ∷ rest) = b || some rest
+
+-- ---- Two lists
+
+-- Two bits at a time, up to the end of the shorter list.
+abbrev pub joined : (on_bits : Bool → Bool → Bool) → List Bool → List Bool → List Bool
+joined _ [] _ = []
+joined _ (_ ∷ _) [] = []
+joined on_bits (x ∷ xs) (y ∷ ys) = on_bits x y ∷ joined on_bits xs ys
+
+abbrev pub or : Bool → Bool → Bool
+or x y = x || y
+
+abbrev pub and : Bool → Bool → Bool
+and x y = x && y
+
+abbrev pub without : Bool → Bool → Bool
+without x y = x && not y
+
+abbrev pub xor : Bool → Bool → Bool
+xor x y = cond y (not x) x
+
+abbrev pub nand : Bool → Bool → Bool
+nand x y = not (x && y)
+
+abbrev pub nor : Bool → Bool → Bool
+nor x y = not (x || y)
+
+abbrev pub xnor : Bool → Bool → Bool
+xnor x y = cond y x (not x)
+
+-- ---- Comparing, hashing and showing
+
+-- `==` of two `bool`s.
+abbrev pub same : Bool → Bool → Bool
+same x y = cmp.is_eq (cmp.bool_cmp x y)
+
+-- `==` of two lists.
+abbrev pub equal : List Bool → List Bool → Bool
+equal = cmp.list_eq same
+
+-- The first bit that differs decides, and else the length. A 0 comes before a 1.
+abbrev pub order : List Bool → List Bool → cmp.Ordering
+order = cmp.list_cmp cmp.bool_cmp
+
+-- The length, and then each word.
+abbrev pub hashed : List Bool → hash.State → hash.State
+hashed bits state = hash.each (hash.unsigned 4) (words.words_of bits) (hash.unsigned 8 (length bits) state)
+
+-- In ASCII.
+abbrev pub digits : List Bool → List ℕ
+digits bits = map (λ b. cond b 49 48) bits

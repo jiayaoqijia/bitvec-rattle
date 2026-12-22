@@ -1,0 +1,52 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The laws of comparing and hashing. A `BitVec` compares as the list of its bits, so they are the laws of lists, which
+-- Rattle's library proves.
+from RattleGenerated.Prelude use ThisTarget
+mod impl_proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.core.specs.Lemmas.Traits.Cmp as laws
+use Rattle.core.specs.Lemmas.Traits.Hash as hash_laws
+use Rattle.core.specs.Lemmas.Traits.PartialCmp as partial_laws
+use Rattle.core.specs.Traits.Cmp as cmp
+from Rattle.bit_vec.specs.Lemmas.Order use same_bits
+from Rattle.bit_vec.specs use equal, hashed, order
+from std.Bool use Bool
+from std.List use List
+from std.Option use some
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+ties : (x y : List Bool) → equal x y ≡ cmp.is_eq (order x y)
+ties = laws.list_ties (λ x y. cmp.is_eq (cmp.bool_cmp x y)) cmp.bool_cmp λ _ _. refl
+
+total : cmp.IsTotalOrder order
+total = laws.list_total laws.bool_total
+
+pub traits-impl-PartialEq-for-BitVec-laws : cmp.IsPartialEquivalence equal
+traits-impl-PartialEq-for-BitVec-laws = partial_laws.of_equivalence (laws.list_equal (laws.ties laws.bool_total))
+
+pub traits-impl-Eq-for-BitVec-laws : cmp.IsEquivalence equal
+traits-impl-Eq-for-BitVec-laws = laws.list_equal (laws.ties laws.bool_total)
+
+pub traits-impl-PartialOrd-for-BitVec-laws : cmp.IsPartialOrder equal λ x y. some (order x y)
+traits-impl-PartialOrd-for-BitVec-laws =
+    let of_order = partial_laws.of_total total in
+    record {
+      antisymm = of_order.antisymm;
+      trans = of_order.trans;
+      matches_eq = ties;
+      congr = λ x y z is. of_order.congr x y z (sym (ties x y) ∙ is);
+    }
+
+pub traits-impl-Ord-for-BitVec-total : cmp.IsTotalOrder order
+traits-impl-Ord-for-BitVec-total = total
+
+pub traits-impl-Ord-for-BitVec-matches_partial_cmp : (x y : List Bool) → some (order x y) ≡ some (order x y)
+traits-impl-Ord-for-BitVec-matches_partial_cmp = λ _ _. refl
+
+pub traits-impl-Ord-for-BitVec-matches_eq : (x y : List Bool) → equal x y ≡ cmp.is_eq (order x y)
+traits-impl-Ord-for-BitVec-matches_eq = ties
+
+pub traits-impl-Hash-for-BitVec-respects_eq : hash_laws.Respects equal hashed
+traits-impl-Hash-for-BitVec-respects_eq = λ x y is. hash_laws.by_value hashed (same_bits x y is)

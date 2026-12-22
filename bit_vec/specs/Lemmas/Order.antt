@@ -1,0 +1,128 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The words of a vector say which bits it has, so comparing and hashing the words compares and hashes the vectors.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use bool_total, list_equal, nat_total, ties
+from Rattle.core.specs.Lemmas.Traits.Hash use both, same_bool, same_nat
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.bit_vec.specs.Lemmas.Bits use beyond, bit_beyond, table_has, table_length
+from Rattle.bit_vec.specs use has, order, same
+from Rattle.bit_vec.specs.Words use bit, needed, packed, table, words_of
+from native.Bits use
+    one-test_bit, test_bit, test_bit-mul-two-pow-add_of_le, test_bit-mul-two-pow-add_of_lt, zero-test_bit
+from native.List use drop, ext_get_or, length
+from native.Nat use pow-suc
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- From bits to a word and back
+
+packed_small : (f : ℕ → Bool) (n : ℕ) → packed f n < 2 ^ n
+packed_small _ zero = omega
+packed_small f (suc n) =
+    let rest = packed_small f n in
+    let twice = pow-suc 2 n in
+    grind only (rest, twice)
+
+packed_bit : (f : ℕ → Bool) (n k : ℕ) → k < n → test_bit (packed f n) k ≡ f k
+packed_bit _ zero _ never = absurd (omega only (never))
+packed_bit f (suc n) k below =
+    let small = packed_small f n in
+    let cases : (k < n) ⊎ (k ≡ n) = omega only (below) in
+    elim cases [
+      | inl lower ↦
+          ap (λ w. test_bit w k) (split (f n))
+          ∙ test_bit-mul-two-pow-add_of_lt n (cond (f n) 1 0) (packed f n) k lower
+          ∙ packed_bit f n k lower
+      | inr top ↦
+          ap (λ w. test_bit w k) (split (f n))
+          ∙ test_bit-mul-two-pow-add_of_le n (cond (f n) 1 0) (packed f n) k small (omega only (top))
+          ∙ ap (test_bit (cond (f n) 1 0)) (let z : k - n ≡ 0 = omega only (top) in z)
+          ∙ lowest (f n)
+          ∙ ap f (sym top)
+    ]
+  where
+    split : (b : Bool) → packed f n + cond b (2 ^ n) 0 ≡ cond b 1 0 * 2 ^ n + packed f n
+    split true = omega
+    split false = omega
+
+    lowest : (b : Bool) → test_bit (cond b 1 0) 0 ≡ b
+    lowest true = one-test_bit 0
+    lowest false = zero-test_bit 0
+
+pub words_have : (bits : List Bool) (i : ℕ) → bit (words_of bits) i ≡ has bits i
+unfolding words_of
+words_have bits i =
+    let n = needed (length bits) in
+    let word : ℕ → ℕ = λ j. packed (λ k. has bits (32 * j + k)) 32 in
+    let cases : (i / 32 < n) ⊎ (n ≤ i / 32) = omega in
+    elim cases [
+      | inl inside ↦
+          ap (λ w. test_bit w (i % 32)) (table_has n word 0 (i / 32) inside)
+          ∙ packed_bit (λ k. has bits (32 * (i / 32) + k)) 32 (i % 32) omega
+          ∙ ap (has bits) (let whole : 32 * (i / 32) + i % 32 ≡ i = omega in whole)
+      | inr past ↦
+          bit_beyond (table n word) i (omega only (past, table_length n word))
+          ∙ sym (beyond bits i (omega only (past)))
+    ]
+
+pub same_words : (xs ys : List Bool) → length xs ≡ length ys → words_of xs ≡ words_of ys → xs ≡ ys
+same_words xs ys size words =
+    ext_get_or false xs ys size λ i _. sym (words_have xs i) ∙ ap (λ it. bit it i) words ∙ words_have ys i
+
+-- ---- Equality
+
+pub same_bits : (xs ys : List Bool) → list_eq same xs ys ≡ true → xs ≡ ys
+same_bits [] [] _ = refl
+same_bits [] (_ ∷ _) never = absurd (grind only (never))
+same_bits (_ ∷ _) [] never = absurd (grind only (never))
+same_bits (x ∷ xs) (y ∷ ys) is =
+    let (here, rest) = both (same x y) (list_eq same xs ys) is in
+    let first = same_bool x y here in
+    let others = same_bits xs ys rest in
+    λ i. first i ∷ others i
+
+pub equal_itself : (xs : List Bool) → list_eq same xs xs ≡ true
+equal_itself = (list_equal (ties bool_total)).refl
+
+pub same_nats : (xs ys : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs ys ≡ true → xs ≡ ys
+same_nats [] [] _ = refl
+same_nats [] (_ ∷ _) never = absurd (grind only (never))
+same_nats (_ ∷ _) [] never = absurd (grind only (never))
+same_nats (x ∷ xs) (y ∷ ys) is =
+    let nat_eq : ℕ → ℕ → Bool = λ x y. is_eq (nat_cmp x y) in
+    let (here, rest) = both (nat_eq x y) (list_eq nat_eq xs ys) is in
+    let first = same_nat x y here in
+    let others = same_nats xs ys rest in
+    λ i. first i ∷ others i
+
+pub nats_equal_themselves : (xs : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) xs xs ≡ true
+nats_equal_themselves = (list_equal (ties nat_total)).refl
+
+-- Two answers are the same if each is `true` when the other is.
+pub agree : (a b : Bool) → (a ≡ true → b ≡ true) → (b ≡ true → a ≡ true) → a ≡ b
+agree true true _ _ = refl
+agree true false there _ = sym (there refl)
+agree false true _ back = back refl
+agree false false _ _ = refl
+
+-- ---- The order
+
+-- Bits that are the same don't decide.
+pub order_past : (xs ys : List Bool) (count : ℕ) → count ≤ length xs → count ≤ length ys
+    → ((i : ℕ) → i < count → has xs i ≡ has ys i) → order xs ys ≡ order (drop count xs) (drop count ys)
+order_past _ _ zero _ _ _ = refl
+order_past [] _ (suc _) never _ _ = absurd (omega only (never))
+order_past (_ ∷ _) [] (suc _) _ never _ = absurd (omega only (never))
+order_past (x ∷ xs) (y ∷ ys) (suc count) here there each =
+    ap (λ b. order (x ∷ xs) (b ∷ ys)) (sym (each 0 omega))
+    ∙ tied x
+    ∙ order_past xs ys count (omega only (here)) (omega only (there)) λ i below. each (suc i) (omega only (below))
+  where
+    tied : (b : Bool) → order (b ∷ xs) (b ∷ ys) ≡ order xs ys
+    tied true = refl
+    tied false = refl

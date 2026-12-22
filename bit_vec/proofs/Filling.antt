@@ -1,0 +1,96 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of making a vector from what a function or an iterator gives.
+from RattleGenerated.Prelude use ThisTarget
+mod Filling {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.core.specs.Lemmas.Traits.Iterator use then_drains, yields_one_more
+from Rattle.core.specs.Sequences.Array use Steps, StepsTo, indices
+use Rattle.bit_vec.crate.needs {𝓁} as needs
+from native.List use length
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What a function gives
+
+mod _ {ℓ} {S A : Type 0} (gives : S → ℕ → A → S → Type ℓ) where
+  how_many : (n start : ℕ) (state last : S) (made : List A) → StepsTo gives state (indices start n) made last
+      → length made ≡ n
+  how_many zero _ _ _ [] _ = refl
+  how_many zero _ _ _ (_ ∷ _) never = absurd never.lower
+  how_many (suc _) _ _ _ [] never = absurd never.lower
+  how_many (suc n) start _ last (_ ∷ made) (next, _, rest) = ap suc (how_many n (suc start) next last made rest)
+
+  one_call : (n start : ℕ) (state mid last : S) (made : List A) (x : A)
+      → StepsTo gives state (indices start n) made mid → gives mid (start + n) x last
+      → StepsTo gives state (indices start (suc n)) (made ++ [ x ]) last
+  one_call zero start _ mid last [] x is call =
+      (last,
+        subst (λ s. gives s start x last) is.lower
+          (subst (λ i. gives mid i x last) (let e : start + 0 ≡ start = omega in e) call),
+        record { lower = refl })
+  one_call zero _ _ _ _ (_ ∷ _) _ never _ = absurd never.lower
+  one_call (suc _) _ _ _ _ [] _ never _ = absurd never.lower
+  one_call (suc n) start _ mid last (_ ∷ made) x (next, first, rest) call =
+      (next, first, one_call n (suc start) next mid last made x rest
+        (subst (λ i. gives mid i x last) (let e : start + suc n ≡ suc start + n = omega in e) call))
+
+  all_calls : (items : List ℕ) (state last : S) (made : List A) → StepsTo gives state items made last
+      → Steps gives state items made
+  all_calls [] _ _ [] _ = tt
+  all_calls [] _ _ (_ ∷ _) never = never
+  all_calls (_ ∷ _) _ _ [] never = never
+  all_calls (_ ∷ items) _ last (_ ∷ made) (next, first, rest) = (next, first, all_calls items next last made rest)
+
+pub filling-impl-BitVec-from_fn-push-allowed : needs.filling-impl-BitVec-from_fn-push-allowed-goal
+filling-impl-BitVec-from_fn-push-allowed g known over =
+    let it = known.loop-i in
+    let size = how_many g.F-FnMut.post it.i 0 known.args.f it.f it.made it.invariant.1 in
+    absurd (omega only (over, size, known.loop-i-test.is, known.ranges.len, known.wide_words.address_space))
+
+pub filling-impl-BitVec-from_fn-loop-i-preserved : needs.filling-impl-BitVec-from_fn-loop-i-preserved-goal
+filling-impl-BitVec-from_fn-loop-i-preserved g known =
+    let it = known.loop-i in
+    let post = g.F-FnMut.post in
+    let next : suc it.i ≡ known.i.result = omega only (known.i.is) in
+    let all = one_call post it.i 0 known.args.f it.f known.borrow-f.new it.made known.f.result it.invariant.1
+            (subst (λ i. post it.f i known.f.result known.borrow-f.new) (let e : it.i ≡ 0 + it.i = omega in e)
+              known.f.ensures.value) in
+    (omega only (known.i.is, known.loop-i-test.is),
+      subst (λ n. StepsTo post known.args.f (indices 0 n) known.borrow-push.new known.borrow-f.new) next
+        (subst (λ made. StepsTo post known.args.f (indices 0 (suc it.i)) made known.borrow-f.new)
+          (sym known.push.ensures.value) all))
+
+pub filling-impl-BitVec-from_fn-returns : needs.filling-impl-BitVec-from_fn-returns-goal
+filling-impl-BitVec-from_fn-returns g known =
+    let it = known.loop-i in
+    let post = g.F-FnMut.post in
+    let all : it.i ≡ known.args.len = omega only (it.invariant.0, known.loop-i-test.is) in
+    all_calls post (indices 0 known.args.len) known.args.f it.f it.made
+      (subst (λ n. StepsTo post known.args.f (indices 0 n) it.made it.f) all it.invariant.1)
+
+-- ---- What an iterator gives
+
+pub filling-impl-BitVec-add_all-loop-bits-init : needs.filling-impl-BitVec-add_all-loop-bits-init-goal
+filling-impl-BitVec-add_all-loop-bits-init g known =
+    ([], record { lower = refl }, sym (append-nil known.args.self.old))
+
+pub filling-impl-BitVec-add_all-loop-bits-preserved : needs.filling-impl-BitVec-add_all-loop-bits-preserved-goal
+filling-impl-BitVec-add_all-loop-bits-preserved g known =
+    let it = known.loop-bits in
+    let (so_far, gave, is) = it.invariant in
+    let x = known.in-Some.field-0 in
+    let gives = g.I-Iterator.next_gives in
+    let step = subst (λ result. gives it.bits result known.borrow-next.new) known.in-Some.is known.next.ensures.value in
+    (so_far ++ [ x ], yields_one_more gives known.args.bits so_far gave step,
+      known.push.ensures.value ∙ ap (λ bits. bits ++ [ x ]) is ∙ append_assoc known.args.self.old so_far [ x ])
+
+pub filling-impl-BitVec-add_all-returns : needs.filling-impl-BitVec-add_all-returns-goal
+filling-impl-BitVec-add_all-returns g known =
+    let it = known.loop-bits in
+    let (so_far, gave, is) = it.invariant in
+    let gives = g.I-Iterator.next_gives in
+    let step = subst (λ result. gives it.bits result known.borrow-next.new) known.in-None.is known.next.ensures.value in
+    (so_far, then_drains gives known.args.bits so_far gave step, known.end-self ∙ is)

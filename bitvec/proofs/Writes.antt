@@ -1,0 +1,382 @@
+-- Copyright 2026 The bitvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Writing one bit of a mutable view: the word that holds it gets the new digit, and all the bits of the memory are
+-- then those before with that one bit set. That rests on the law of the order: no two bits share a digit.
+from RattleGenerated.Prelude use ThisTarget
+mod Writes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.bitvec.crate.needs use mutable-impl-BitSliceMut-a-T-O-put-returns-goal,
+    mutable-impl-BitSliceMut-a-T-O-fill-loop-i-init-goal,
+    mutable-impl-BitSliceMut-a-T-O-fill-loop-i-preserved-goal,
+    mutable-impl-BitSliceMut-a-T-O-fill-returns-goal,
+    mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-loop-i-init-goal,
+    mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-loop-i-preserved-goal,
+    mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-returns-goal,
+    mutable-impl-BitSliceMut-a-T-O-store_le-loop-i-init-goal,
+    mutable-impl-BitSliceMut-a-T-O-store_le-loop-i-preserved-goal,
+    mutable-impl-BitSliceMut-a-T-O-store_le-returns-goal,
+    mutable-impl-BitSliceMut-a-T-O-store_be-loop-i-init-goal,
+    mutable-impl-BitSliceMut-a-T-O-store_be-loop-i-preserved-goal,
+    mutable-impl-BitSliceMut-a-T-O-store_be-returns-goal
+from Rattle.bitvec.crate.proofs.Views use read_bit, view_has, view_length
+from Rattle.bitvec.specs use target, test_bit
+from Rattle.bit_vec.specs use has
+from Rattle.bit_vec.specs.Lemmas.Bits use has_set, same_list, table_has, table_length
+from Rattle.bit_vec.specs.Words use table
+from native.List use drop, get_or, take, get_or-append, get_or-append_right, get_or-take, get_or-drop, length-append, length-take_of_le, length-drop, take-append-drop
+from native.Bool use ltb
+from std.List use ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from Rattle.bitvec.specs use reader, spliced, view, whole
+from std.List use append-nil
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from native.Bool use eqb
+from native.List use get_elem?, length, length-set, set
+from native.Nat use div-add-mod, mod-lt
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {T : Type 0} (w : ℕ) (d : T → ℕ → Bool) (p : ℕ → ℕ → ℕ) where
+  read_at : (ws : List T) (m : ℕ) (x : T) → get_elem? ws (m / w) ≡ some x → reader w d p ws m ≡ d x (p w (m % w))
+  read_at ws m x e = rw e refl
+
+  read_kept : (ws vs : List T) (m : ℕ) → get_elem? vs (m / w) ≡ get_elem? ws (m / w) → reader w d p vs m ≡ reader w d p ws m
+  read_kept ws vs m e = ap (λ o. elim o [ | none ↦ false | some z ↦ d z (p w (m % w)) ]) e
+
+  pub whole_set :
+      ((i j : ℕ) → i < w → j < w → (p w i < w) × (p w i ≡ p w j → i ≡ j))
+      → (ws : List T) (k : ℕ) (x y : T) (v : Bool)
+      → k < w * length ws
+      → get_elem? ws (k / w) ≡ some x
+      → ((q : ℕ) → q < w → d y q ≡ cond (eqb q (p w (k % w))) v (d x q))
+      → whole w d p (set ws (k / w) y) ≡ set (whole w d p ws) k v
+  whole_set law ws k x y v inside got wrote =
+      let pos : 0 < w = grind only (inside) in
+      let j = k / w in
+      let jlt : j < length ws = at_bound ws j got in
+      let lw : length (whole w d p ws) ≡ w * length ws = view_length (reader w d p ws) 0 (w * length ws) in
+      let ln : length (whole w d p (set ws j y)) ≡ w * length ws =
+          view_length (reader w d p (set ws j y)) 0 (w * length (set ws j y)) ∙ ap (λ n. w * n) (length-set ws j y) in
+      same_list _ _ (ln ∙ sym lw ∙ sym (length-set (whole w d p ws) k v))
+        (λ m below.
+           let mb : m < w * length ws = omega only (below, ln) in
+           let lhs : has (whole w d p (set ws j y)) m ≡ reader w d p (set ws j y) m =
+               view_has (reader w d p (set ws j y)) 0 (w * length (set ws j y)) m
+                 (let e : w * length (set ws j y) ≡ w * length ws = ap (λ n. w * n) (length-set ws j y) in
+                  omega only (mb, e))
+               ∙ ap (reader w d p (set ws j y)) {x = 0 + m} {y = m} omega in
+           let old : has (whole w d p ws) m ≡ reader w d p ws m =
+               view_has (reader w d p ws) 0 (w * length ws) m mb ∙ ap (reader w d p ws) {x = 0 + m} {y = m} omega in
+           let rhs : has (set (whole w d p ws) k v) m ≡ cond (eqb m k) v (reader w d p ws m) =
+               has_set (whole w d p ws) k v m (omega only (inside, lw)) ∙ ap (cond (eqb m k) v) old in
+           lhs ∙ by_place m (eqb (m / w) j) refl ∙ sym rhs)
+    where
+      by_place : (m : ℕ) (b : Bool) → eqb (m / w) (k / w) ≡ b
+          → reader w d p (set ws (k / w) y) m ≡ cond (eqb m k) v (reader w d p ws m)
+      by_place m true e =
+          let same : m / w ≡ k / w = grind only (e) in
+          let pos : 0 < w = grind only (inside) in
+          let g1 : get_elem? (set ws (k / w) y) (m / w) ≡ some y =
+              ap (get_elem? (set ws (k / w) y)) same ∙ at_set_same ws (k / w) y (at_bound ws (k / w) got) in
+          let g2 : get_elem? ws (m / w) ≡ some x = ap (get_elem? ws) same ∙ got in
+          let ms : m % w < w = mod-lt m pos in
+          let ks : k % w < w = mod-lt k pos in
+          let places : eqb (p w (m % w)) (p w (k % w)) ≡ eqb m k = by_eq m same ms ks (eqb m k) refl in
+          read_at (set ws (k / w) y) m y g1
+          ∙ wrote (p w (m % w)) (law (m % w) (k % w) ms ks).0
+          ∙ ap (λ c. cond c v (d x (p w (m % w)))) places
+          ∙ ap (cond (eqb m k) v) (sym (read_at ws m x g2))
+        where
+          by_eq : (m : ℕ) → m / w ≡ k / w → m % w < w → k % w < w → (c : Bool) → eqb m k ≡ c
+              → eqb (p w (m % w)) (p w (k % w)) ≡ eqb m k
+          by_eq m _ _ _ true is = let e : m ≡ k = grind only (is) in rw e grind
+          by_eq m same ms ks false is =
+              let apart : m % w ≢ k % w = λ e. absurd (grind only (is, e, same, div-add-mod m w, div-add-mod k w)) in
+              let differ : p w (m % w) ≢ p w (k % w) = λ e. apart ((law (m % w) (k % w) ms ks).1 e) in
+              grind only (is, differ)
+      by_place m false e =
+          let other : m / w ≢ k / w = λ s. absurd (grind only (e, s)) in
+          let apart : eqb m k ≡ false = grind only (e) in
+          read_kept ws (set ws (k / w) y) m (at_set_other ws (k / w) (m / w) y other)
+          ∙ ap (λ c. cond c v (reader w d p ws m)) (sym apart)
+
+-- A bit of a list with a piece replaced. (`++` groups to the left.)
+pub has_splice : (old bits : List Bool) (s m : ℕ) → s + length bits ≤ length old
+    → has (take s old ++ bits ++ drop (s + length bits) old) m
+      ≡ cond (ltb m s) (has old m) (cond (ltb m (s + length bits)) (has bits (m - s)) (has old m))
+has_splice old bits s m fits =
+    let lt : length (take s old) ≡ s = length-take_of_le s old (omega only (fits)) in
+    let front = take s old ++ bits in
+    let back = drop (s + length bits) old in
+    let lf : length front ≡ s + length bits = length-append (take s old) bits ∙ ap (λ x. x + length bits) lt in
+    let cases : (m < s) ⊎ ((s ≤ m) × (m < s + length bits)) ⊎ (s + length bits ≤ m) = omega in
+    elim cases [
+      | inl a ↦
+          let t : ltb m s ≡ true = grind only (a) in
+          get_or-append front back false m (omega only (a, lf))
+          ∙ get_or-append (take s old) bits false m (omega only (a, lt)) ∙ get_or-take s old m false a
+          ∙ rw t refl
+      | inr (inl b) ↦
+          let t : ltb m s ≡ false = grind only (b) in
+          let u : ltb m (s + length bits) ≡ true = grind only (b) in
+          get_or-append front back false m (omega only (b, lf))
+          ∙ get_or-append_right (take s old) bits false m (omega only (b, lt))
+          ∙ ap (λ k. get_or bits k false) {x = m - length (take s old)} {y = m - s} (omega only (lt))
+          ∙ rw (t, u) refl
+      | inr (inr c) ↦
+          let t : ltb m s ≡ false = grind only (c) in
+          let u : ltb m (s + length bits) ≡ false = grind only (c) in
+          get_or-append_right front back false m (omega only (c, lf))
+          ∙ get_or-drop (s + length bits) old (m - length front) false
+          ∙ ap (λ k. get_or old k false) {x = s + length bits + (m - length front)} {y = m} (omega only (c, lf))
+          ∙ rw (t, u) refl
+    ]
+
+splice_length : (old bits : List Bool) (s n : ℕ) → length bits ≡ n → s + n ≤ length old
+    → length (take s old ++ bits ++ drop (s + n) old) ≡ length old
+splice_length old bits s n ln fits =
+    length-append (take s old ++ bits) (drop (s + n) old)
+    ∙ ap (λ x. x + length (drop (s + n) old)) (length-append (take s old) bits)
+    ∙ omega only (length-take_of_le s old (omega only (fits)), ln, length-drop (s + n) old, fits)
+
+-- Setting the next bit of a piece being written.
+pub splice_step : (old : List Bool) (s i : ℕ) (f : ℕ → Bool) → s + i < length old
+    → set (take s old ++ table i f ++ drop (s + i) old) (s + i) (f i)
+      ≡ take s old ++ table (suc i) f ++ drop (s + suc i) old
+splice_step old s i f fits =
+    let li : length (table i f) ≡ i = table_length i f in
+    let ls : length (table (suc i) f) ≡ suc i = table_length (suc i) f in
+    let L = take s old ++ table i f ++ drop (s + i) old in
+    let R = take s old ++ table (suc i) f ++ drop (s + suc i) old in
+    let eL : L ≡ take s old ++ table i f ++ drop (s + length (table i f)) old =
+        ap (λ n. take s old ++ table i f ++ drop (s + n) old) (sym li) in
+    let eR : R ≡ take s old ++ table (suc i) f ++ drop (s + length (table (suc i) f)) old =
+        ap (λ n. take s old ++ table (suc i) f ++ drop (s + n) old) (sym ls) in
+    let lenL : length L ≡ length old = splice_length old (table i f) s i li (omega only (fits)) in
+    let lenR : length R ≡ length old = splice_length old (table (suc i) f) s (suc i) ls (omega only (fits)) in
+    same_list _ _ (length-set L (s + i) (f i) ∙ lenL ∙ sym lenR)
+      (λ m below.
+         let a : has (set L (s + i) (f i)) m ≡ cond (eqb m (s + i)) (f i) (has L m) =
+             has_set L (s + i) (f i) m (omega only (lenL, fits)) in
+         let b = ap (λ l. has l m) eL ∙ has_splice old (table i f) s m (omega only (li, fits)) in
+         let c = ap (λ l. has l m) eR ∙ has_splice old (table (suc i) f) s m (omega only (ls, fits)) in
+         let cases : (m < s + i) ⊎ (m ≡ s + i) ⊎ (s + i < m) = omega in
+         elim cases [
+           | inl x ↦
+               let inside : (s ≤ m) → has (table i f) (m - s) ≡ has (table (suc i) f) (m - s) =
+                   λ h. table_has i f false (m - s) (omega only (x, h))
+                        ∙ sym (table_has (suc i) f false (m - s) (omega only (x, h))) in
+               grind (a, b, c, li, ls, x, inside)
+           | inr (inl y) ↦
+               let at : has (table (suc i) f) (m - s) ≡ f i =
+                   table_has (suc i) f false (m - s) (omega only (y)) ∙ ap f (omega only (y)) in
+               grind (a, c, ls, y, at)
+           | inr (inr z) ↦ grind (a, b, c, li, ls, z)
+         ])
+
+-- Nothing written yet.
+pub splice_zero : (old : List Bool) (s : ℕ) (f : ℕ → Bool) → old ≡ take s old ++ table 0 f ++ drop (s + 0) old
+splice_zero old s f =
+    sym (ap (λ l. l ++ drop (s + 0) old) (append-nil (take s old))
+      ∙ ap (λ n. take s old ++ drop n old) {x = s + 0} {y = s} omega ∙ take-append-drop s old)
+
+-- One more bit written, as a loop of `put` does it.
+pub advance : (start cur new : List Bool) (s i at j : ℕ) (f : ℕ → Bool) (v : Bool)
+    → cur ≡ take s start ++ table i f ++ drop (s + i) start
+    → new ≡ set cur at v → at ≡ s + i → v ≡ f i → s + i < length start → suc i ≡ j
+    → new ≡ take s start ++ table j f ++ drop (s + j) start
+advance start cur new s i at j f v now wrote place value fits next =
+    wrote ∙ ap (λ l. set l at v) now ∙ ap (λ k. set (take s start ++ table i f ++ drop (s + i) start) k v) place
+    ∙ ap (set (take s start ++ table i f ++ drop (s + i) start) (s + i)) value ∙ splice_step start s i f fits
+    ∙ ap (λ k. take s start ++ table k f ++ drop (s + k) start) next
+
+-- All bits written.
+pub finish : (start cur : List Bool) (s i n : ℕ) (f : ℕ → Bool)
+    → cur ≡ take s start ++ table i f ++ drop (s + i) start → i ≡ n
+    → cur ≡ spliced start s (table n f)
+finish start cur s i n f now done =
+    now ∙ ap (λ k. take s start ++ table k f ++ drop (s + k) start) done
+    ∙ ap (λ k. take s start ++ table n f ++ drop (s + k) start) (sym (table_length n f))
+
+-- A list is the table of its bits.
+pub table_all : (l : List Bool) (n : ℕ) → length l ≡ n → table n (λ k. has l k) ≡ l
+table_all l n ln =
+    same_list _ _ (table_length n (λ k. has l k) ∙ sym ln)
+      (λ m below. table_has n (λ k. has l k) false m (omega only (below, table_length n (λ k. has l k))))
+
+pub mutable-impl-BitSliceMut-a-T-O-put-returns {𝓁} : mutable-impl-BitSliceMut-a-T-O-put-returns-goal {𝓁}
+mutable-impl-BitSliceMut-a-T-O-put-returns generics known =
+    let f = known.fields_of-self in
+    let W = generics.T-BitStore.width in
+    let D = generics.T-BitStore.digit_of in
+    let P = generics.O-BitOrder.place in
+    let at = known.args.at in
+    let ws = f.words.old in
+    let x = known.element-self-words.value in
+    let r = known.with_digit-words.result in
+    let wd : known.width-width.result ≡ W = known.width-width.ensures.value in
+    let jw : known.j.result ≡ at / W = known.j.is ∙ ap (λ v. at / v) wd in
+    let s1 : known.args.self.old.1 ≡ f.start = ap (λ s. s.1) f.is in
+    let s2 : known.args.self.old.2 ≡ f.len = ap (λ s. s.2) f.is in
+    let inside : at < W * length ws =
+        omega only (known.requires.0, known.requires.1, s1, s2, known.invariant_of-self.inside) in
+    let got : get_elem? ws (at / W) ≡ some x = ap (get_elem? ws) (sym jw) ∙ known.element-self-words.is in
+    let atp : known.at.result ≡ P W (at % W) = known.at.ensures.value ∙ ap (λ v. P v (at % v)) wd in
+    let wrote : (q : ℕ) → q < W → D r q ≡ cond (eqb q (P W (at % W))) known.args.value (D x q) =
+        λ q qb. known.with_digit-words.ensures.value q qb ∙ ap (λ c. cond (eqb q c) known.args.value (D x q)) atp in
+    rw (known.end-self, f.is)
+      ( refl, refl, refl, length-set ws known.j.result r
+      , ap (λ i. whole W D P (set ws i r)) jw
+        ∙ whole_set W D P (generics.O-BitOrder.law W) ws at x r known.args.value inside got wrote )
+
+pub mutable-impl-BitSliceMut-a-T-O-fill-loop-i-init {𝓁} : mutable-impl-BitSliceMut-a-T-O-fill-loop-i-init-goal {𝓁}
+mutable-impl-BitSliceMut-a-T-O-fill-loop-i-init generics known =
+    (refl, refl, refl, refl, omega, splice_zero _ known.args.self.old.1 (λ _. known.args.value))
+
+pub mutable-impl-BitSliceMut-a-T-O-fill-loop-i-preserved {𝓁} : mutable-impl-BitSliceMut-a-T-O-fill-loop-i-preserved-goal {𝓁}
+mutable-impl-BitSliceMut-a-T-O-fill-loop-i-preserved generics known =
+    let inv = known.loop-i.invariant in
+    let F = known.fields_of-self in
+    let p = known.put.ensures.value in
+    let W = generics.T-BitStore.width in
+    let l2 : known.loop-i.self.2 ≡ F.len = ap (λ x. x.2) F.is in
+    let sstart : F.start ≡ known.args.self.old.1 = sym (ap (λ x. x.1) F.is) ∙ inv.1 in
+    let lwords : length F.words.old ≡ length known.args.self.old.0.old = ap (λ x. length x.0.old) (sym F.is) ∙ inv.3 in
+    let lw = view_length (reader W generics.T-BitStore.digit_of generics.O-BitOrder.place known.args.self.old.0.old) 0
+        (W * length known.args.self.old.0.old) in
+    let fits : known.args.self.old.1 + known.loop-i.i < length (whole W generics.T-BitStore.digit_of generics.O-BitOrder.place known.args.self.old.0.old) =
+        omega only (lw, ap (λ n. W * n) lwords, known.invariant_of-self.inside, known.loop-i-test.is, sstart) in
+    let place = known.at.is ∙ ap (λ x. x + known.loop-i.i) sstart in
+    ( p.0 ∙ inv.0, p.1 ∙ inv.1, p.2 ∙ inv.2, p.3 ∙ inv.3
+    , omega only (known.i.is, known.loop-i-test.is, p.2, l2)
+    , advance _ _ _ _ _ _ _ _ _ inv.5 p.4 place (refl) fits (omega only (known.i.is)) )
+
+pub mutable-impl-BitSliceMut-a-T-O-fill-returns {𝓁} : mutable-impl-BitSliceMut-a-T-O-fill-returns-goal {𝓁}
+mutable-impl-BitSliceMut-a-T-O-fill-returns generics known =
+    let inv = known.loop-i.invariant in
+    let F = known.fields_of-self in
+    let e = known.end-self in
+    let W = generics.T-BitStore.width in
+    let done : known.loop-i.i ≡ known.args.self.old.2 =
+        omega only (inv.4, known.loop-i-test.is, ap (λ x. x.2) F.is, inv.2) in
+    ( ap (λ x. x.0.new) e ∙ inv.0, ap (λ x. x.1) e ∙ inv.1, ap (λ x. x.2) e ∙ inv.2, ap (λ x. length x.0.old) e ∙ inv.3
+    , ap (λ x. whole W generics.T-BitStore.digit_of generics.O-BitOrder.place x.0.old) e ∙ finish _ _ _ _ _ _ inv.5 done )
+
+pub mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-loop-i-init {𝓁} : mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-loop-i-init-goal {𝓁}
+mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-loop-i-init generics known =
+    (refl, refl, refl, refl, omega
+    , sym known.assert!len.ensures.value ∙ known.assert!if-len-len.is ∙ sym (ap (λ x. x.2) known.fields_of-self.is), splice_zero _ known.args.self.old.1 (λ k. has known.args.src.now.0 k))
+
+pub mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-loop-i-preserved {𝓁} : mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-loop-i-preserved-goal {𝓁}
+mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-loop-i-preserved generics known =
+    let inv = known.loop-i.invariant in
+    let F = known.fields_of-self-2 in
+    let p = known.put.ensures.value in
+    let W = generics.T-BitStore.width in
+    let l2 : known.loop-i.self.2 ≡ F.len = ap (λ x. x.2) F.is in
+    let sstart : F.start ≡ known.args.self.old.1 = sym (ap (λ x. x.1) F.is) ∙ inv.1 in
+    let lwords : length F.words.old ≡ length known.args.self.old.0.old = ap (λ x. length x.0.old) (sym F.is) ∙ inv.3 in
+    let lw = view_length (reader W generics.T-BitStore.digit_of generics.O-BitOrder.place known.args.self.old.0.old) 0
+        (W * length known.args.self.old.0.old) in
+    let fits : known.args.self.old.1 + known.loop-i.i < length (whole W generics.T-BitStore.digit_of generics.O-BitOrder.place known.args.self.old.0.old) =
+        omega only (lw, ap (λ n. W * n) lwords, known.invariant_of-self-2.inside, known.loop-i-test.is, sstart) in
+    let place = known.at.is ∙ ap (λ x. x + known.loop-i.i) sstart in
+    ( p.0 ∙ inv.0, p.1 ∙ inv.1, p.2 ∙ inv.2, p.3 ∙ inv.3
+    , omega only (known.i.is, known.loop-i-test.is, p.2, l2)
+    , inv.5 ∙ sym p.2
+    , advance _ _ _ _ _ _ _ _ _ inv.6 p.4 place (known.bit.ensures.value) fits (omega only (known.i.is)) )
+
+pub mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-returns {𝓁} : mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-returns-goal {𝓁}
+mutable-impl-BitSliceMut-a-T-O-copy_from_bitslice-returns generics known =
+    let inv = known.loop-i.invariant in
+    let F = known.fields_of-self-2 in
+    let e = known.end-self in
+    let W = generics.T-BitStore.width in
+    let done : known.loop-i.i ≡ known.args.self.old.2 =
+        omega only (inv.4, known.loop-i-test.is, ap (λ x. x.2) F.is, inv.2) in
+    ( ap (λ x. x.0.new) e ∙ inv.0, ap (λ x. x.1) e ∙ inv.1, ap (λ x. x.2) e ∙ inv.2, ap (λ x. length x.0.old) e ∙ inv.3
+    , ap (λ x. whole W generics.T-BitStore.digit_of generics.O-BitOrder.place x.0.old) e ∙ finish _ _ _ _ _ _ inv.6 done
+      ∙ ap (spliced _ known.args.self.old.1) (table_all known.args.src.now.0 known.args.self.old.2 (inv.5 ∙ inv.2)) )
+
+pub mutable-impl-BitSliceMut-a-T-O-store_le-loop-i-init {𝓁} : mutable-impl-BitSliceMut-a-T-O-store_le-loop-i-init-goal {𝓁}
+mutable-impl-BitSliceMut-a-T-O-store_le-loop-i-init generics known =
+    (refl, refl, refl, refl, omega
+    , known.width-width.ensures.value
+    , cc (known.head.is, known.width-width.ensures.value, ap (λ x. x.1) known.fields_of-self.is)
+    , known.msb_first-msb.ensures.value
+    , omega only (known.assert!if-len.is, ap (λ x. x.2) known.fields_of-self.is)
+    , omega only (known.assert!if-len-le64-then-len.is, ap (λ x. x.2) known.fields_of-self.is), splice_zero _ known.args.self.old.1 (λ k. test_bit known.args.value (target generics.O-BitOrder.msb_first false generics.T-BitStore.width (known.args.self.old.1 % generics.T-BitStore.width) known.args.self.old.2 k)))
+
+pub mutable-impl-BitSliceMut-a-T-O-store_le-loop-i-preserved {𝓁} : mutable-impl-BitSliceMut-a-T-O-store_le-loop-i-preserved-goal {𝓁}
+mutable-impl-BitSliceMut-a-T-O-store_le-loop-i-preserved generics known =
+    let inv = known.loop-i.invariant in
+    let F = known.fields_of-self-2 in
+    let p = known.put.ensures.value in
+    let W = generics.T-BitStore.width in
+    let l2 : known.loop-i.self.2 ≡ F.len = ap (λ x. x.2) F.is in
+    let sstart : F.start ≡ known.args.self.old.1 = sym (ap (λ x. x.1) F.is) ∙ inv.1 in
+    let lwords : length F.words.old ≡ length known.args.self.old.0.old = ap (λ x. length x.0.old) (sym F.is) ∙ inv.3 in
+    let lw = view_length (reader W generics.T-BitStore.digit_of generics.O-BitOrder.place known.args.self.old.0.old) 0
+        (W * length known.args.self.old.0.old) in
+    let fits : known.args.self.old.1 + known.loop-i.i < length (whole W generics.T-BitStore.digit_of generics.O-BitOrder.place known.args.self.old.0.old) =
+        omega only (lw, ap (λ n. W * n) lwords, known.invariant_of-self-2.inside, known.loop-i-test.is, sstart) in
+    let place = known.at.is ∙ ap (λ x. x + known.loop-i.i) sstart in
+    ( p.0 ∙ inv.0, p.1 ∙ inv.1, p.2 ∙ inv.2, p.3 ∙ inv.3
+    , omega only (known.i.is, known.loop-i-test.is, p.2, l2)
+    , inv.5, inv.6, inv.7, omega only (inv.8, p.2), omega only (inv.9, p.2)
+    , advance _ _ _ _ _ _ _ _ _ inv.10 p.4 place (read_bit known.args.value known.target-digit.result ∙ ap (test_bit known.args.value) (cc (known.target-digit.ensures.value, inv.5, inv.6, inv.7, l2, inv.2))) fits (omega only (known.i.is)) )
+
+pub mutable-impl-BitSliceMut-a-T-O-store_le-returns {𝓁} : mutable-impl-BitSliceMut-a-T-O-store_le-returns-goal {𝓁}
+mutable-impl-BitSliceMut-a-T-O-store_le-returns generics known =
+    let inv = known.loop-i.invariant in
+    let F = known.fields_of-self-2 in
+    let e = known.end-self in
+    let W = generics.T-BitStore.width in
+    let done : known.loop-i.i ≡ known.args.self.old.2 =
+        omega only (inv.4, known.loop-i-test.is, ap (λ x. x.2) F.is, inv.2) in
+    ( ap (λ x. x.0.new) e ∙ inv.0, ap (λ x. x.1) e ∙ inv.1, ap (λ x. x.2) e ∙ inv.2, ap (λ x. length x.0.old) e ∙ inv.3
+    , ap (λ x. whole W generics.T-BitStore.digit_of generics.O-BitOrder.place x.0.old) e ∙ finish _ _ _ _ _ _ inv.10 done )
+
+pub mutable-impl-BitSliceMut-a-T-O-store_be-loop-i-init {𝓁} : mutable-impl-BitSliceMut-a-T-O-store_be-loop-i-init-goal {𝓁}
+mutable-impl-BitSliceMut-a-T-O-store_be-loop-i-init generics known =
+    (refl, refl, refl, refl, omega
+    , known.width-width.ensures.value
+    , cc (known.head.is, known.width-width.ensures.value, ap (λ x. x.1) known.fields_of-self.is)
+    , known.msb_first-msb.ensures.value
+    , omega only (known.assert!if-len.is, ap (λ x. x.2) known.fields_of-self.is)
+    , omega only (known.assert!if-len-le64-then-len.is, ap (λ x. x.2) known.fields_of-self.is), splice_zero _ known.args.self.old.1 (λ k. test_bit known.args.value (target generics.O-BitOrder.msb_first true generics.T-BitStore.width (known.args.self.old.1 % generics.T-BitStore.width) known.args.self.old.2 k)))
+
+pub mutable-impl-BitSliceMut-a-T-O-store_be-loop-i-preserved {𝓁} : mutable-impl-BitSliceMut-a-T-O-store_be-loop-i-preserved-goal {𝓁}
+mutable-impl-BitSliceMut-a-T-O-store_be-loop-i-preserved generics known =
+    let inv = known.loop-i.invariant in
+    let F = known.fields_of-self-2 in
+    let p = known.put.ensures.value in
+    let W = generics.T-BitStore.width in
+    let l2 : known.loop-i.self.2 ≡ F.len = ap (λ x. x.2) F.is in
+    let sstart : F.start ≡ known.args.self.old.1 = sym (ap (λ x. x.1) F.is) ∙ inv.1 in
+    let lwords : length F.words.old ≡ length known.args.self.old.0.old = ap (λ x. length x.0.old) (sym F.is) ∙ inv.3 in
+    let lw = view_length (reader W generics.T-BitStore.digit_of generics.O-BitOrder.place known.args.self.old.0.old) 0
+        (W * length known.args.self.old.0.old) in
+    let fits : known.args.self.old.1 + known.loop-i.i < length (whole W generics.T-BitStore.digit_of generics.O-BitOrder.place known.args.self.old.0.old) =
+        omega only (lw, ap (λ n. W * n) lwords, known.invariant_of-self-2.inside, known.loop-i-test.is, sstart) in
+    let place = known.at.is ∙ ap (λ x. x + known.loop-i.i) sstart in
+    ( p.0 ∙ inv.0, p.1 ∙ inv.1, p.2 ∙ inv.2, p.3 ∙ inv.3
+    , omega only (known.i.is, known.loop-i-test.is, p.2, l2)
+    , inv.5, inv.6, inv.7, omega only (inv.8, p.2), omega only (inv.9, p.2)
+    , advance _ _ _ _ _ _ _ _ _ inv.10 p.4 place (read_bit known.args.value known.target-digit.result ∙ ap (test_bit known.args.value) (cc (known.target-digit.ensures.value, inv.5, inv.6, inv.7, l2, inv.2))) fits (omega only (known.i.is)) )
+
+pub mutable-impl-BitSliceMut-a-T-O-store_be-returns {𝓁} : mutable-impl-BitSliceMut-a-T-O-store_be-returns-goal {𝓁}
+mutable-impl-BitSliceMut-a-T-O-store_be-returns generics known =
+    let inv = known.loop-i.invariant in
+    let F = known.fields_of-self-2 in
+    let e = known.end-self in
+    let W = generics.T-BitStore.width in
+    let done : known.loop-i.i ≡ known.args.self.old.2 =
+        omega only (inv.4, known.loop-i-test.is, ap (λ x. x.2) F.is, inv.2) in
+    ( ap (λ x. x.0.new) e ∙ inv.0, ap (λ x. x.1) e ∙ inv.1, ap (λ x. x.2) e ∙ inv.2, ap (λ x. length x.0.old) e ∙ inv.3
+    , ap (λ x. whole W generics.T-BitStore.digit_of generics.O-BitOrder.place x.0.old) e ∙ finish _ _ _ _ _ _ inv.10 done )

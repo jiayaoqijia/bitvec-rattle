@@ -1,0 +1,62 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How words of 32 bits keep a list of bits. `storage` and `blocks` show the words, and so do hashes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bits use test_bit
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+pub from native.Bits use test_bit
+
+-- How many words hold `len` bits.
+abbrev pub needed : (len : ℕ) → ℕ
+needed len = (len + 31) / 32
+
+-- Each word has 32 bits, the lowest first.
+abbrev pub bit : List ℕ → ℕ → Bool
+bit words i = test_bit (get_or words (i / 32) 0) (i % 32)
+
+abbrev pub table : {A : Type 0} (count : ℕ) → (ℕ → A) → List A
+table zero _ = []
+table (suc count) f = f 0 ∷ table count λ i. f (suc i)
+
+unfoldable pub bits_of : (words : List ℕ) (len : ℕ) → List Bool
+bits_of words len = table len (bit words)
+
+-- The number with these `count` lowest bits.
+abbrev pub packed : (ℕ → Bool) → (count : ℕ) → ℕ
+packed _ zero = 0
+packed f (suc count) = packed f count + cond (f count) (2 ^ count) 0
+
+-- The words of a list of bits, with zeros after its last bit.
+unfoldable pub words_of : List Bool → List ℕ
+words_of bits = table (needed (length bits)) λ j. packed (λ i. get_or bits (32 * j + i) false) 32
+
+-- The bits from `front` to before `back`.
+unfoldable pub window : (words : List ℕ) (front back : ℕ) → List Bool
+window words front back = table (back - front) λ i. bit words (front + i)
+
+-- ---- What the loops over words do
+
+-- The bits of the first `n` words are those of `f`, and the rest is as before.
+abbrev pub Written : (f : ℕ → Bool) (n : ℕ) (old new : List ℕ) → Type 0
+Written f n old new =
+    (length new ≡ length old) × ((i : ℕ) → bit new i ≡ cond (ltb i (32 * n)) (f i) (bit old i))
+
+-- How many of the first `n` bits are 1.
+abbrev pub tally : (f : ℕ → Bool) (n : ℕ) → ℕ
+tally _ zero = 0
+tally f (suc n) = tally f n + cond (f n) 1 0
+
+-- With one more bit at `at`, and those from there on moved up.
+abbrev pub opened : (old : ℕ → Bool) (at : ℕ) (b : Bool) → ℕ → Bool
+opened old at b i = cond (ltb i at) (old i) (cond (eqb i at) b (old (i - 1)))
+
+-- Without the bit at `at`, and with those after it moved down.
+abbrev pub closed : (old : ℕ → Bool) (at : ℕ) → ℕ → Bool
+closed old at i = cond (ltb i at) (old i) (old (i + 1))

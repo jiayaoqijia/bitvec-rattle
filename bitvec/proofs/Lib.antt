@@ -1,0 +1,64 @@
+-- Copyright 2026 The bitvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Views
+pub mod Slices
+pub mod Joins
+pub mod Masks
+pub mod Search
+pub mod Order
+pub mod Writes
+
+from Prim.Native.Nat use suc, zero
+from Rattle.bitvec.crate.needs use impl-BitVec-2-bit-returns-goal, impl-BitVec-3-resize-returns-goal
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use inl, inr, Bool, List, None, Some, [], false, length, take, ℕ, ◌++◌, ◌∷◌, ◌≡◌, ◌-◌
+from native.List use get_elem?, get_or, replicate, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, ◌∙◌
+
+-- What `get` gives, as the bit that `has` reads.
+pub at_some : (bits : List Bool) (i : ℕ) (b : Bool) → get_elem? bits i ≡ Some b → get_or bits i false ≡ b
+at_some [] _ _ e = absurd (grind only e)
+at_some (x ∷ xs) zero b e = grind only e
+at_some (x ∷ xs) (suc i) b e = at_some xs i b e
+
+pub at_none : (bits : List Bool) (i : ℕ) → get_elem? bits i ≡ None → get_or bits i false ≡ false
+at_none [] _ _ = refl
+at_none (x ∷ xs) zero e = absurd (grind only e)
+at_none (x ∷ xs) (suc i) e = at_none xs i e
+
+pub ruleset default_tactic = (auto, append-nil)
+
+pub impl-BitVec-2-bit-returns {𝓁} : impl-BitVec-2-bit-returns-goal {𝓁}
+impl-BitVec-2-bit-returns known = elim known.match-get.branch [
+  | inl way ↦
+      let at : get_elem? known.fields_of-self.bits known.args.index ≡ Some way.in-Some.field-0 =
+          grind only (known.get.ensures.value, way.in-Some.is) in
+      grind (at_some known.fields_of-self.bits known.args.index way.in-Some.field-0 at, way.value-is, known.fields_of-self.is)
+  | inr way ↦
+      let at : get_elem? known.fields_of-self.bits known.args.index ≡ None =
+          grind only (known.get.ensures.value, way.in-None.is) in
+      grind (at_none known.fields_of-self.bits known.args.index at, way.value-is, known.fields_of-self.is)
+]
+
+pub impl-BitVec-3-resize-returns {𝓁} : impl-BitVec-3-resize-returns-goal {𝓁}
+unfolding replicate
+impl-BitVec-3-resize-returns known = elim known.if-new_len-len.branch [
+  | inl way ↦
+      let none_more : known.args.new_len - length known.fields_of-self.bits ≡ 0 =
+          omega only (way.if-new_len-len.is, known.len-len.ensures.value) in
+      let old = known.fields_of-self.bits in
+      let front = take known.args.new_len old in
+      let tail : front ++ replicate (known.args.new_len - length old) known.args.value ≡ front =
+          ap (λ k. front ++ replicate k known.args.value) none_more ∙ append-nil front in
+      grind (way.truncate.ensures.value, way.self-bits-is, known.end-self, known.fields_of-self.is, tail)
+  | inr way ↦
+      let all : take known.args.new_len known.fields_of-self.bits ≡ known.fields_of-self.bits =
+          take_of_length-le _ (omega only (way.if-new_len-len.is, known.len-len.ensures.value)) in
+      grind (way.grow.ensures.value, way.self-bits-is, known.end-self, known.fields_of-self.is, all,
+          known.len-len.ensures.value)
+]

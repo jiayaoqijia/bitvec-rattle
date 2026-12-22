@@ -1,0 +1,52 @@
+// Copyright 2026 The bitvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A map of the blocks of a small disk: a bit for each block, 1 if it is in use.
+
+#![targets("x86_64-linux")]
+
+use bitvec::BitVec;
+
+ghost { from Rattle.bitvec.specs use first_index, set };
+
+/// Takes the first free block, and marks it as used.
+#[total]
+pub fn allocate(map: &mut BitVec) -> Option<usize>
+    ensures first { result ≡ first_index false map.old }
+    ensures marks { elim result [ | None ↦ map.new ≡ map.old | Some i ↦ map.new ≡ set map.old i true ] }
+{
+    match map.first_zero() {
+        Some(i) => {
+            map.set(i, true);
+            Some(i)
+        }
+        None => None,
+    }
+}
+
+#[unconfined]
+fn main() {
+    let mut map = BitVec::repeat(false, 40);
+    // The first blocks hold the disk's own tables.
+    let mut i = 0;
+    while i < 6 {
+        map.set(i, true);
+        i += 1;
+    }
+    let first = allocate(&mut map).unwrap();
+    let second = allocate(&mut map).unwrap();
+    let third = allocate(&mut map).unwrap();
+    println!("blocks for three files: {} {} {}", first, second, third);
+    // The second file is deleted, and its block is the next to be given.
+    map.set(second, false);
+    println!("next free block: {}", allocate(&mut map).unwrap());
+    println!("blocks in use: {}, free: {}, first run of use: {}", map.count_ones(), map.count_zeros(), map.leading_ones());
+
+    // A second map of blocks that a check found to be bad: they are taken out of use.
+    let mut bad = BitVec::repeat(false, 40);
+    bad.set(7, true);
+    bad.set(30, true);
+    let mut good = bad.clone().not();
+    good.bitand_assign(&map);
+    println!("in use and good: {}, last block in use: {:?}", good.count_ones(), map.last_one());
+}

@@ -1,0 +1,156 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the iterators.
+from RattleGenerated.Prelude use ThisTarget
+mod Iter {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+use Rattle.bit_vec.crate.needs {𝓁} as needs
+from Rattle.bit_vec.crate.proofs.Loops {𝓁} use word_bit
+from Rattle.bit_vec.crate.proofs.Vectors {𝓁} use read_bit
+from Rattle.bit_vec.specs.Lemmas.Bits use table_length
+from Rattle.bit_vec.specs.Words use bit, bits_of, table, window
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub iter-read-returns : needs.iter-read-returns-goal
+iter-read-returns known =
+    let i = known.args.i in
+    read_bit known.element-words.value (i % 32)
+    ∙ word_bit known.element-words.is (omega only (known.requires)) (i % 32) omega
+    ∙ ap (bit known.args.words.now) (let e : 32 * (i / 32) + i % 32 ≡ i = omega in e)
+
+-- ---- The bits that are left
+
+same_table : {A : Type 0} (n : ℕ) (f g : ℕ → A) → ((i : ℕ) → f i ≡ g i) → table n f ≡ table n g
+same_table zero _ _ _ = refl
+same_table (suc n) f g same = λ k. same 0 k ∷ same_table n (λ i. f (suc i)) (λ i. g (suc i)) (λ i. same (suc i)) k
+
+one_more : {A : Type 0} (n : ℕ) (f : ℕ → A) → table n f ++ [ f n ] ≡ table (suc n) f
+one_more zero _ = refl
+one_more (suc n) f = ap (λ rest. f 0 ∷ rest) (one_more n λ i. f (suc i))
+
+all_left : (words : List ℕ) (n : ℕ) → window words 0 n ≡ bits_of words n
+unfolding window bits_of
+all_left words n =
+    ap (λ m. table m λ i. bit words (0 + i)) (let e : n - 0 ≡ n = omega in e)
+    ∙ same_table n (λ i. bit words (0 + i)) (bit words) λ i. ap (bit words) (let e : 0 + i ≡ i = omega in e)
+
+none_left : (words : List ℕ) (front back : ℕ) → front ≡ back → window words front back ≡ []
+unfolding window
+none_left words front back ends =
+    ap (λ n. table n λ i. bit words (front + i)) (let e : back - front ≡ 0 = omega only (ends) in e)
+
+first_left : (words : List ℕ) (front back : ℕ) → front < back
+    → window words front back ≡ bit words front ∷ window words (front + 1) back
+unfolding window
+first_left words front back some_left =
+    ap (λ n. table n λ i. bit words (front + i))
+        (let e : back - front ≡ suc (back - (front + 1)) = omega only (some_left) in e)
+    ∙ λ k.
+      ap (bit words) (let e : front + 0 ≡ front = omega in e) k
+      ∷ same_table (back - (front + 1)) (λ i. bit words (front + suc i)) (λ i. bit words (front + 1 + i))
+        (λ i. ap (bit words) (let e : front + suc i ≡ front + 1 + i = omega in e)) k
+
+last_left : (words : List ℕ) (front back : ℕ) → front < back
+    → window words front back ≡ window words front (back - 1) ++ [ bit words (back - 1) ]
+unfolding window
+last_left words front back some_left =
+    ap (λ n. table n λ i. bit words (front + i))
+        (let e : back - front ≡ suc (back - 1 - front) = omega only (some_left) in e)
+    ∙ sym (one_more (back - 1 - front) λ i. bit words (front + i))
+    ∙ ap (λ j. table (back - 1 - front) (λ i. bit words (front + i)) ++ [ bit words j ])
+        (let e : front + (back - 1 - front) ≡ back - 1 = omega only (some_left) in e)
+
+how_many : (words : List ℕ) (front back : ℕ) → length (window words front back) ≡ back - front
+unfolding window
+how_many words front back = table_length (back - front) λ i. bit words (front + i)
+
+pub iter-impl-BitVec-iter-returns : needs.iter-impl-BitVec-iter-returns-goal
+iter-impl-BitVec-iter-returns known =
+    let n = known.fields_of-self.nbits in
+    ap (λ words. window words 0 n) known.deref.ensures.value
+    ∙ all_left known.fields_of-self.storage n
+    ∙ sym known.fields_of-self.is
+
+pub iter-impl-IntoIterator-for-BitVec-into_iter-returns : needs.iter-impl-IntoIterator-for-BitVec-into_iter-returns-goal
+iter-impl-IntoIterator-for-BitVec-into_iter-returns known =
+    all_left known.fields_of-self.storage known.fields_of-self.nbits ∙ sym known.fields_of-self.is
+
+-- ---- Of a vector that is lent
+
+pub iter-impl-Iterator-for-Iter-a-next-returns-then-front-back :
+    needs.iter-impl-Iterator-for-Iter-a-next-returns-then-front-back-goal
+iter-impl-Iterator-for-Iter-a-next-returns-then-front-back known =
+    let it = known.fields_of-self! in
+    let none_now = it.is ∙ none_left it.words.now it.front it.back known.if-front-back.is in
+    record { lower = (none_now, known.end-self! ∙ none_now) }
+
+pub iter-impl-Iterator-for-Iter-a-next-returns : needs.iter-impl-Iterator-for-Iter-a-next-returns-goal
+iter-impl-Iterator-for-Iter-a-next-returns known =
+    let it = known.fields_of-self! in
+    let front : it.front < it.back = omega only (known.if-front-back.is, known.invariant_of-self!.inside.0) in
+    let bit_is = known.read-bit!.ensures.value in
+    record { lower =
+      it.is ∙ first_left it.words.now it.front it.back front ∙ λ k. sym bit_is k ∷ sym known.end-self! k }
+
+pub iter-impl-DoubleEndedIterator-for-Iter-a-next_back-returns-then-front-back :
+    needs.iter-impl-DoubleEndedIterator-for-Iter-a-next_back-returns-then-front-back-goal
+iter-impl-DoubleEndedIterator-for-Iter-a-next_back-returns-then-front-back known =
+    let it = known.fields_of-self! in
+    let none_now = it.is ∙ none_left it.words.now it.front it.back known.if-front-back.is in
+    record { lower = (none_now, known.end-self! ∙ none_now) }
+
+pub iter-impl-DoubleEndedIterator-for-Iter-a-next_back-returns :
+    needs.iter-impl-DoubleEndedIterator-for-Iter-a-next_back-returns-goal
+iter-impl-DoubleEndedIterator-for-Iter-a-next_back-returns known =
+    let it = known.fields_of-self! in
+    let front : it.front < it.back = omega only (known.if-front-back.is, known.invariant_of-self!.inside.0) in
+    let bit_is = known.read.ensures.value in
+    record { lower =
+      it.is ∙ last_left it.words.now it.front it.back front ∙ λ k. sym known.end-self! k ++ [ sym bit_is k ] }
+
+pub iter-impl-ExactSizeIterator-for-Iter-a-len-returns : needs.iter-impl-ExactSizeIterator-for-Iter-a-len-returns-goal
+iter-impl-ExactSizeIterator-for-Iter-a-len-returns known =
+    let it = known.fields_of-self! in
+    sym (ap length it.is ∙ how_many it.words.now it.front it.back)
+
+-- ---- Of a vector that the iterator owns
+
+pub iter-impl-Iterator-for-IntoIter-next-returns-then-front-back :
+    needs.iter-impl-Iterator-for-IntoIter-next-returns-then-front-back-goal
+iter-impl-Iterator-for-IntoIter-next-returns-then-front-back known =
+    let it = known.fields_of-self! in
+    let none_now = it.is ∙ none_left it.words it.front it.back known.if-front-back.is in
+    record { lower = (none_now, known.end-self! ∙ none_now) }
+
+pub iter-impl-Iterator-for-IntoIter-next-returns : needs.iter-impl-Iterator-for-IntoIter-next-returns-goal
+iter-impl-Iterator-for-IntoIter-next-returns known =
+    let it = known.fields_of-self! in
+    let front : it.front < it.back = omega only (known.if-front-back.is, known.invariant_of-self!.inside.0) in
+    let bit_is = known.read-bit!.ensures.value ∙ ap (λ words. bit words it.front) known.deref.ensures.value in
+    record { lower =
+      it.is ∙ first_left it.words it.front it.back front ∙ λ k. sym bit_is k ∷ sym known.end-self! k }
+
+pub iter-impl-DoubleEndedIterator-for-IntoIter-next_back-returns-then-front-back :
+    needs.iter-impl-DoubleEndedIterator-for-IntoIter-next_back-returns-then-front-back-goal
+iter-impl-DoubleEndedIterator-for-IntoIter-next_back-returns-then-front-back known =
+    let it = known.fields_of-self! in
+    let none_now = it.is ∙ none_left it.words it.front it.back known.if-front-back.is in
+    record { lower = (none_now, known.end-self! ∙ none_now) }
+
+pub iter-impl-DoubleEndedIterator-for-IntoIter-next_back-returns :
+    needs.iter-impl-DoubleEndedIterator-for-IntoIter-next_back-returns-goal
+iter-impl-DoubleEndedIterator-for-IntoIter-next_back-returns known =
+    let it = known.fields_of-self! in
+    let front : it.front < it.back = omega only (known.if-front-back.is, known.invariant_of-self!.inside.0) in
+    let bit_is = known.read.ensures.value ∙ ap (λ words. bit words (it.back - 1)) known.deref.ensures.value in
+    record { lower =
+      it.is ∙ last_left it.words it.front it.back front ∙ λ k. sym known.end-self! k ++ [ sym bit_is k ] }
+
+pub iter-impl-ExactSizeIterator-for-IntoIter-len-returns : needs.iter-impl-ExactSizeIterator-for-IntoIter-len-returns-goal
+iter-impl-ExactSizeIterator-for-IntoIter-len-returns known =
+    let it = known.fields_of-self! in
+    sym (ap length it.is ∙ how_many it.words it.front it.back)

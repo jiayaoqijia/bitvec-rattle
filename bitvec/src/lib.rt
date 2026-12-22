@@ -1,0 +1,523 @@
+// Copyright 2026 The bitvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A growable list of bits, with the methods of `BitVec` of the Rust crate `bitvec`.
+//!
+//! A contract sees the list of the bits, the first one at index 0. The bits are kept 32 to a word, the first one lowest,
+//! by the `BitVec` of bit-vec-rattle.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use std::marker::Model;
+
+mod mutable;
+mod order;
+mod slice;
+mod traits;
+
+pub use mutable::{view_bits_mut, BitSliceMut};
+pub use order::{BitOrder, BitStore, Lsb0, Msb0};
+pub use slice::{view_bits, BitSlice};
+
+pub struct BitVec {
+    bits: bit_vec::BitVec,
+}
+
+impl Model for BitVec {
+    ghost Value = { List Bool };
+    ghost BitVec = { λ bits. bits };
+}
+
+impl Drop for BitVec {
+    fn drop(&mut self);
+}
+
+/// Making one, and its size.
+impl BitVec {
+    #[inline]
+    pub fn new() -> BitVec
+        ensures { result ≡ [] }
+    {
+        BitVec { bits: bit_vec::BitVec::new() }
+    }
+
+    #[inline]
+    pub fn with_capacity(capacity: usize) -> BitVec
+        ensures { result ≡ [] }
+    {
+        BitVec { bits: bit_vec::BitVec::with_capacity(capacity) }
+    }
+
+    /// `len` bits, each of them `bit`.
+    #[inline]
+    pub fn repeat(bit: bool, len: usize) -> BitVec
+        ensures { result ≡ specs.replicate len bit }
+    {
+        BitVec { bits: bit_vec::BitVec::from_elem(len, bit) }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.bits.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.bits.is_empty()
+    }
+
+    #[inline]
+    pub fn capacity(&self) -> usize
+        ensures { length self.now ≤ result }
+    {
+        self.bits.capacity()
+    }
+}
+
+/// One bit.
+impl BitVec {
+    /// The bit at `index`, or 0 past the end.
+    #[inline]
+    fn bit(&self, index: usize) -> bool
+        ensures { result ≡ specs.has self.now index }
+    {
+        match self.bits.get(index) {
+            Some(bit) => bit,
+            None => false,
+        }
+    }
+
+    /// The bit at `index`, or `None` past the end.
+    #[inline]
+    pub fn get(&self, index: usize) -> Option<bool>
+        ensures { result ≡ specs.get_elem? self.now index }
+    {
+        self.bits.get(index)
+    }
+
+    /// It panics if `index` is past the end.
+    #[inline]
+    pub fn set(&mut self, index: usize, value: bool)
+        ensures { self.new ≡ specs.set self.old index value }
+        ensures inside { index < length self.old }
+        panics_only_if { length self.old ≤ index }
+    {
+        self.bits.set(index, value);
+    }
+
+    /// Sets the bit at `index`, and gives the one that was there. It panics if `index` is past the end.
+    pub fn replace(&mut self, index: usize, value: bool) -> bool
+        ensures old { result ≡ specs.has self.old index }
+        ensures { self.new ≡ specs.set self.old index value }
+        ensures inside { index < length self.old }
+        panics_only_if { length self.old ≤ index }
+    {
+        assert!(index < self.len(), "index out of bounds");
+        let old = self.bit(index);
+        self.bits.set(index, value);
+        old
+    }
+
+    /// Exchanges two bits. It panics if either index is past the end.
+    pub fn swap(&mut self, a: usize, b: usize)
+        ensures { self.new ≡ specs.set (specs.set self.old a (specs.has self.old b)) b (specs.has self.old a) }
+        ensures inside { a < length self.old × b < length self.old }
+        panics_only_if { length self.old ≤ a ⊎ length self.old ≤ b }
+    {
+        assert!(a < self.len() && b < self.len(), "index out of bounds");
+        let x = self.bit(a);
+        let y = self.bit(b);
+        self.bits.set(a, y);
+        self.bits.set(b, x);
+    }
+
+    /// Adds a bit at the end.
+    #[inline]
+    pub fn push(&mut self, value: bool)
+        ensures { self.new ≡ self.old ++ [ value ] }
+        ensures fits { length self.old + 1 < 2 ^ 64 }
+        panics_only_if { 2 ^ 64 ≤ length self.old + 1 }
+    {
+        self.bits.push(value);
+    }
+
+    #[inline]
+    pub fn pop(&mut self) -> Option<bool>
+        ensures last { result ≡ specs.get_elem? self.old (length self.old - 1) }
+        ensures rest { self.new ≡ take (length self.old - 1) self.old }
+    {
+        self.bits.pop()
+    }
+
+    /// Puts a bit at `index`, and moves those after it one place on. It panics if `index` is past the end.
+    #[inline]
+    pub fn insert(&mut self, index: usize, value: bool)
+        ensures { self.new ≡ take index self.old ++ value ∷ drop index self.old }
+        ensures inside { index ≤ length self.old × length self.old + 1 < 2 ^ 64 }
+        panics_only_if { length self.old < index ⊎ 2 ^ 64 ≤ length self.old + 1 }
+    {
+        self.bits.insert(index, value);
+    }
+
+    /// Takes the bit at `index` out. It panics if `index` is past the end.
+    #[inline]
+    pub fn remove(&mut self, index: usize) -> bool
+        ensures removed { result ≡ specs.has self.old index }
+        ensures rest { self.new ≡ take index self.old ++ drop (index + 1) self.old }
+        ensures inside { index < length self.old }
+        panics_only_if { length self.old ≤ index }
+    {
+        self.bits.remove(index)
+    }
+}
+
+/// The whole vector.
+impl BitVec {
+    /// Keeps the first `len` bits.
+    #[inline]
+    pub fn truncate(&mut self, len: usize)
+        ensures { self.new ≡ take len self.old }
+    {
+        self.bits.truncate(len);
+    }
+
+    /// Takes away every bit.
+    #[inline]
+    pub fn clear(&mut self)
+        ensures { self.new ≡ [] }
+    {
+        self.bits.remove_all();
+    }
+
+    /// Cuts the vector to `new_len` bits, or adds copies of `value` up to it.
+    pub fn resize(&mut self, new_len: usize, value: bool)
+        ensures { self.new ≡ take new_len self.old ++ specs.replicate (new_len - length self.old) value }
+    {
+        let len = self.bits.len();
+        if new_len <= len {
+            self.bits.truncate(new_len);
+        } else {
+            self.bits.grow(new_len - len, value);
+        }
+    }
+
+    /// Moves all bits of `other` to the end. It panics if they would be more than `usize::MAX`.
+    #[inline]
+    pub fn append(&mut self, other: &mut BitVec)
+        ensures joins { self.new ≡ self.old ++ other.old }
+        ensures empties { other.new ≡ [] }
+        ensures fits { length self.old + length other.old < 2 ^ 64 }
+        panics_only_if { 2 ^ 64 ≤ length self.old + length other.old }
+    {
+        self.bits.append(&mut other.bits);
+    }
+
+    /// Adds copies of the bits of `other` at the end.
+    pub fn extend_from_bitslice(&mut self, other: &BitVec)
+        ensures { self.new ≡ self.old ++ other.now }
+        ensures fits { length self.old + length other.now < 2 ^ 64 }
+        panics_only_if { 2 ^ 64 ≤ length self.old + length other.now }
+    {
+        let mut copy = other.bits.clone();
+        self.bits.append(&mut copy);
+    }
+
+    /// Takes away the bits from `at` on, and gives them. It panics if `at` is past the end.
+    #[inline]
+    pub fn split_off(&mut self, at: usize) -> BitVec
+        ensures front { self.new ≡ take at self.old }
+        ensures rest { result ≡ drop at self.old }
+        ensures inside { at ≤ length self.old }
+        panics_only_if { length self.old < at }
+    {
+        BitVec { bits: self.bits.split_off(at) }
+    }
+
+    /// Sets every bit to `value`.
+    #[inline]
+    pub fn fill(&mut self, value: bool)
+        ensures { self.new ≡ specs.replicate (length self.old) value }
+    {
+        self.bits.fill(value);
+    }
+
+    /// Flips every bit.
+    #[inline]
+    pub fn not(mut self) -> BitVec
+        ensures { result ≡ specs.map not self }
+    {
+        self.bits.negate();
+        self
+    }
+}
+
+/// Counting.
+impl BitVec {
+    #[inline]
+    pub fn count_ones(&self) -> usize
+        ensures { result ≡ specs.ones self.now }
+    {
+        self.bits.count_ones() as usize
+    }
+
+    #[inline]
+    pub fn count_zeros(&self) -> usize
+        ensures { result ≡ specs.zeros self.now }
+    {
+        self.bits.count_zeros() as usize
+    }
+
+    /// Whether any bit is 1.
+    #[inline]
+    pub fn any(&self) -> bool
+        ensures { result ≡ specs.some self.now }
+    {
+        self.bits.any()
+    }
+
+    /// Whether every bit is 1. So it is if there is none.
+    #[inline]
+    pub fn all(&self) -> bool
+        ensures { result ≡ specs.every self.now }
+    {
+        self.bits.all()
+    }
+
+    #[inline]
+    pub fn not_any(&self) -> bool
+        ensures { result ≡ not (specs.some self.now) }
+    {
+        !self.bits.any()
+    }
+
+    #[inline]
+    pub fn not_all(&self) -> bool
+        ensures { result ≡ not (specs.every self.now) }
+    {
+        !self.bits.all()
+    }
+
+    /// Whether some bits are 1 and some are 0.
+    #[inline]
+    pub fn some(&self) -> bool
+        ensures { result ≡ (specs.some self.now && not (specs.every self.now)) }
+    {
+        self.bits.any() && !self.bits.all()
+    }
+}
+
+/// Searching.
+impl BitVec {
+    /// The index of the first bit that is `bit`.
+    fn first(&self, bit: bool) -> Option<usize>
+        ensures { result ≡ specs.first_index bit self.now }
+        ensures below { (i : ℕ) → result ≡ Some i → i < length self.now }
+    {
+        let len = self.bits.len();
+        let words = self.bits.storage();
+        // A word of these bits has no bit that is `bit`.
+        let skip: u32 = if bit { 0 } else { 4294967295 };
+        let mut i = 0;
+        while i < len {
+            if i % 32 == 0 && len - i >= 32 && words[i / 32] == skip {
+                i += 32;
+            } else {
+                let b = self.bit(i);
+                if if bit { b } else { !b } {
+                    return Some(i);
+                }
+                i += 1;
+            }
+        }
+        None
+    }
+
+    /// The index of the last bit that is `bit`.
+    fn last(&self, bit: bool) -> Option<usize>
+        ensures { result ≡ specs.last_index bit self.now }
+        ensures below { (i : ℕ) → result ≡ Some i → i < length self.now }
+    {
+        let mut i = self.bits.len();
+        while i > 0 {
+            let b = self.bit(i - 1);
+            if if bit { b } else { !b } {
+                return Some(i - 1);
+            }
+            i -= 1;
+        }
+        None
+    }
+
+    #[inline]
+    pub fn first_one(&self) -> Option<usize>
+        ensures { result ≡ specs.first_index true self.now }
+        ensures below { (i : ℕ) → result ≡ Some i → i < length self.now }
+    {
+        self.first(true)
+    }
+
+    #[inline]
+    pub fn first_zero(&self) -> Option<usize>
+        ensures { result ≡ specs.first_index false self.now }
+        ensures below { (i : ℕ) → result ≡ Some i → i < length self.now }
+    {
+        self.first(false)
+    }
+
+    #[inline]
+    pub fn last_one(&self) -> Option<usize>
+        ensures { result ≡ specs.last_index true self.now }
+        ensures below { (i : ℕ) → result ≡ Some i → i < length self.now }
+    {
+        self.last(true)
+    }
+
+    #[inline]
+    pub fn last_zero(&self) -> Option<usize>
+        ensures { result ≡ specs.last_index false self.now }
+        ensures below { (i : ℕ) → result ≡ Some i → i < length self.now }
+    {
+        self.last(false)
+    }
+
+    /// How many bits at the start are 1.
+    #[inline]
+    pub fn leading_ones(&self) -> usize
+        ensures { result ≡ specs.leading true self.now }
+    {
+        match self.first(false) {
+            Some(i) => i,
+            None => self.bits.len(),
+        }
+    }
+
+    #[inline]
+    pub fn leading_zeros(&self) -> usize
+        ensures { result ≡ specs.leading false self.now }
+    {
+        match self.first(true) {
+            Some(i) => i,
+            None => self.bits.len(),
+        }
+    }
+
+    /// How many bits at the end are 1.
+    #[inline]
+    pub fn trailing_ones(&self) -> usize
+        ensures { result ≡ specs.trailing true self.now }
+    {
+        match self.last(false) {
+            Some(i) => self.bits.len() - 1 - i,
+            None => self.bits.len(),
+        }
+    }
+
+    #[inline]
+    pub fn trailing_zeros(&self) -> usize
+        ensures { result ≡ specs.trailing false self.now }
+    {
+        match self.last(true) {
+            Some(i) => self.bits.len() - 1 - i,
+            None => self.bits.len(),
+        }
+    }
+}
+
+/// Moving the bits.
+impl BitVec {
+    /// Moves each bit `by` places toward the start, and fills the end with zeros. It panics if `by` is past the end.
+    pub fn shift_start(&mut self, by: usize)
+        ensures { self.new ≡ drop by self.old ++ specs.replicate by false }
+        ensures inside { by ≤ length self.old }
+        panics_only_if { length self.old < by }
+    {
+        assert!(by <= self.len(), "shift past the end");
+        let mut rest = self.bits.split_off(by);
+        rest.grow(by, false);
+        self.bits = rest;
+    }
+
+    /// Moves each bit `by` places toward the end, and fills the start with zeros. It panics if `by` is past the end.
+    pub fn shift_end(&mut self, by: usize)
+        ensures { self.new ≡ specs.replicate by false ++ take (length self.old - by) self.old }
+        ensures inside { by ≤ length self.old }
+        panics_only_if { length self.old < by }
+    {
+        let len = self.len();
+        assert!(by <= len, "shift past the end");
+        let mut front = bit_vec::BitVec::from_elem(by, false);
+        self.bits.truncate(len - by);
+        front.append(&mut self.bits);
+        self.bits = front;
+    }
+
+    /// Moves the first `by` bits to the end. It panics if `by` is past the end.
+    pub fn rotate_left(&mut self, by: usize)
+        ensures { self.new ≡ drop by self.old ++ take by self.old }
+        ensures inside { by ≤ length self.old }
+        panics_only_if { length self.old < by }
+    {
+        assert!(by <= self.len(), "rotation past the end");
+        let mut rest = self.bits.split_off(by);
+        rest.append(&mut self.bits);
+        self.bits = rest;
+    }
+
+    /// Moves the last `by` bits to the start. It panics if `by` is past the end.
+    pub fn rotate_right(&mut self, by: usize)
+        ensures { self.new ≡ drop (length self.old - by) self.old ++ take (length self.old - by) self.old }
+        ensures inside { by ≤ length self.old }
+        panics_only_if { length self.old < by }
+    {
+        let len = self.len();
+        assert!(by <= len, "rotation past the end");
+        let mut rest = self.bits.split_off(len - by);
+        rest.append(&mut self.bits);
+        self.bits = rest;
+    }
+}
+
+/// With another vector. Where `other` is shorter, its missing bits count as zeros: so `bitand_assign` clears the
+/// rest, and the others leave it. The length stays.
+impl BitVec {
+    /// `other`'s bits as many as this one's: cut, or with zeros added.
+    fn mask_of(&self, other: &BitVec) -> bit_vec::BitVec
+        ensures { result ≡ specs.resized other.now (length self.now) }
+    {
+        let len = self.bits.len();
+        let mut mask = other.bits.clone();
+        if mask.len() > len {
+            mask.truncate(len);
+        } else {
+            let more = len - mask.len();
+            mask.grow(more, false);
+        }
+        mask
+    }
+
+    pub fn bitand_assign(&mut self, other: &BitVec)
+        ensures { self.new ≡ specs.zipped specs.and self.old other.now (length self.old) }
+    {
+        let mask = self.mask_of(other);
+        self.bits.and(&mask);
+    }
+
+    pub fn bitor_assign(&mut self, other: &BitVec)
+        ensures { self.new ≡ specs.zipped specs.or self.old other.now (length self.old) }
+    {
+        let mask = self.mask_of(other);
+        self.bits.or(&mask);
+    }
+
+    pub fn bitxor_assign(&mut self, other: &BitVec)
+        ensures { self.new ≡ specs.zipped specs.xor self.old other.now (length self.old) }
+    {
+        let mask = self.mask_of(other);
+        self.bits.xor(&mask);
+    }
+}

@@ -1,0 +1,686 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the methods that change a vector's ends or its length.
+from RattleGenerated.Prelude use ThisTarget
+mod Vectors {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
+from Rattle.core.specs.Numbers.Int use SomeIf
+use Rattle.bit_vec.crate.needs {𝓁} as needs
+from Rattle.bit_vec.crate.proofs.Loops {𝓁} use flipped, word_bit
+from Rattle.bit_vec.crate.proofs.Words use Kept, cut_to, empty, held, is_of, one_written, past_of
+from Rattle.bit_vec.specs.Lemmas.Bits use
+    beyond, bit_append, bit_beyond, bit_set, got, has_append, has_drop, has_replicate, has_take, one_bit
+from Rattle.bit_vec.specs use has
+from Rattle.bit_vec.specs.Words use Written, bit, closed, needed, opened
+from native.Bits use
+    bit_and-one, one-test_bit, test_bit, test_bit-bit_and, test_bit-bit_or, test_bit-div-two-pow,
+    test_bit-mod-two-pow, test_bit-mul-two-pow, zero-test_bit
+from native.Bool use eqb, leb, ltb
+from native.List use
+    drop, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-take, length, length-append, length-drop,
+    length-replicate, length-set, length-take, replicate, set, take, take_of_length-le
+from native.Nat use mod-lt
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lengths that have to fit a `usize`
+
+-- What `checked_add` and `checked_mul` gave.
+pub checked : {result : Option ℕ} {space n m : ℕ} → space ≡ 2 ^ 64 → SomeIf result (n < space) n → result ≡ some m
+    → (n < 2 ^ 64) × (m ≡ n)
+checked {result = some it} {m = m} wide (fits, is) found =
+    (omega only (fits, wide), sym (some-injective it m found) ∙ is)
+checked {result = none} _ _ found = absurd (grind only (found))
+
+pub refused : {result : Option ℕ} {space n : ℕ} → space ≡ 2 ^ 64 → SomeIf result (n < space) n → result ≡ none
+    → 2 ^ 64 ≤ n
+refused {result = some _} _ _ missing = absurd (grind only (missing))
+refused {result = none} wide over _ = omega only (wide, over)
+
+-- ---- Making one
+
+pub impl-BitVec-new-invariant_of-result : needs.impl-BitVec-new-invariant_of-result-goal
+impl-BitVec-new-invariant_of-result known =
+    let kept = empty known.new.result known.new.ensures.value in
+    record { sized = kept.0; past = past_of {bits = []} kept; }
+
+pub impl-BitVec-new-returns : needs.impl-BitVec-new-returns-goal
+impl-BitVec-new-returns known = is_of (empty known.new.result known.new.ensures.value)
+
+pub impl-BitVec-with_capacity-invariant_of-result : needs.impl-BitVec-with_capacity-invariant_of-result-goal
+impl-BitVec-with_capacity-invariant_of-result known =
+    let kept = empty known.with_capacity.result known.with_capacity.ensures.value in
+    record { sized = kept.0; past = past_of {bits = []} kept; }
+
+pub impl-BitVec-with_capacity-returns : needs.impl-BitVec-with_capacity-returns-goal
+impl-BitVec-with_capacity-returns known = is_of (empty known.with_capacity.result known.with_capacity.ensures.value)
+
+pub impl-BitVec-3-remove_all-invariant_of-self : needs.impl-BitVec-3-remove_all-invariant_of-self-goal
+impl-BitVec-3-remove_all-invariant_of-self known =
+    let kept = empty known.borrow-clear.new known.clear.ensures.empties in
+    record { sized = kept.0; past = past_of {bits = []} kept; }
+
+pub impl-BitVec-3-remove_all-returns : needs.impl-BitVec-3-remove_all-returns-goal
+impl-BitVec-3-remove_all-returns known = known.end-self ∙ is_of (empty known.borrow-clear.new known.clear.ensures.empties)
+
+-- Words that are all the same.
+word_of_many : (n w j : ℕ) → j < n → ◌≡◌ {A = ℕ} (get_or (replicate n w) j 0) w
+unfolding replicate
+word_of_many zero _ _ never = absurd (omega only (never))
+word_of_many (suc _) _ zero _ = refl
+word_of_many (suc n) w (suc j) below = word_of_many n w j (omega only (below))
+
+pub bit_of_many : (n w i : ℕ) (b : Bool) → ((k : ℕ) → k < 32 → test_bit w k ≡ b) → i < 32 * n → bit (replicate n w) i ≡ b
+bit_of_many n w i b each below =
+    ap (λ v. test_bit v (i % 32)) (word_of_many n w (i / 32) (omega only (below))) ∙ each (i % 32) omega
+
+pub impl-BitVec-from_elem-returns : needs.impl-BitVec-from_elem-returns-goal
+impl-BitVec-from_elem-returns known =
+    let len = known.args.len in
+    let b = known.args.bit in
+    let w = known.vec!repeated.result in
+    let count = known.vec!words_for.result in
+    let enough = known.vec!words_for.ensures.value in
+    let made = equal_copies (replicate count w) known.vec!from_elem-storage.result
+            known.vec!from_elem-storage.ensures.elements in
+    let old = known.deref_mut.ensures.before ∙ made in
+    let new = known.deref_mut.ensures.after in
+    is_of (cut_to (bit (replicate count w))
+      (ap length (sym new) ∙ known.cut.ensures.value.0 ∙ ap length old ∙ length-replicate count w ∙ enough)
+      (length-replicate len b)
+      (λ i. ap (λ it. bit it i) (sym new) ∙ known.cut.ensures.value.1 i ∙ ap (λ it. ltb i len && bit it i) old)
+      λ i low.
+        bit_of_many count w i b known.vec!repeated.ensures.value (omega only (low, enough)) ∙ sym (has_replicate len b i low))
+
+-- ---- Reading and writing one
+
+pub impl-BitVec-2-len-returns : needs.impl-BitVec-2-len-returns-goal
+impl-BitVec-2-len-returns known =
+    sym (held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is).1
+
+pub impl-BitVec-2-get-returns : needs.impl-BitVec-2-get-returns-goal
+impl-BitVec-2-get-returns known = elim known.if-i-len.branch [
+  | inl way ↦
+      way.value-is
+      ∙ ap some way.bit_at.ensures.value
+      ∙ sym (get_elem?-eq-get_or known.args.self.now false (omega only (way.if-i-len.is, known.len.ensures.value)))
+  | inr way ↦
+      way.value-is
+      ∙ sym (get_elem?-eq-none known.args.self.now (omega only (way.if-i-len.is, known.len.ensures.value)))
+]
+
+-- What `word >> k & 1 == 1` says.
+pub read_bit : (v k : ℕ) → eqb (bit_and (v / 2 ^ k) 1) 1 ≡ test_bit v k
+read_bit v k =
+    ap (λ d. eqb d 1)
+        (bit_and-one (v / 2 ^ k)
+          ∙ ap (λ x. cond x 1 0)
+              (test_bit-div-two-pow k v 0 ∙ ap (test_bit v) (let e : k + 0 ≡ k = omega in e)))
+    ∙ by_cases (test_bit v k)
+  where
+    by_cases : (b : Bool) → eqb (cond b 1 0) 1 ≡ b
+    by_cases true = refl
+    by_cases false = refl
+
+pub impl-BitVec-2-bit_at-in_bounds-value : needs.impl-BitVec-2-bit_at-in_bounds-value-goal
+impl-BitVec-2-bit_at-in_bounds-value known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    omega only (ap length known.deref.ensures.value, kept.0, kept.1, known.requires)
+
+pub impl-BitVec-2-bit_at-returns : needs.impl-BitVec-2-bit_at-returns-goal
+impl-BitVec-2-bit_at-returns known =
+    let i = known.args.i in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let read = known.deref.ensures.value in
+    let here : i / 32 < length known.deref.result.now = omega only (ap length read, kept.0, kept.1, known.requires) in
+    read_bit known.element-value.value (i % 32)
+    ∙ word_bit known.element-value.is here (i % 32) omega
+    ∙ ap (bit known.deref.result.now) (let e : 32 * (i / 32) + i % 32 ≡ i = omega in e)
+    ∙ ap (λ it. bit it i) read
+    ∙ kept.2 i
+
+-- A word of a vector is replaced.
+replaced : {words new old written : List ℕ} {len at w v : ℕ} {bits : List Bool} (b : Bool)
+    → Kept words len bits → at < length bits
+    → old ≡ words → written ≡ new → get_elem? old (at / 32) ≡ some v → written ≡ set old (at / 32) w
+    → ((k : ℕ) → k < 32 → test_bit w k ≡ cond (eqb k (at % 32)) b (test_bit v k))
+    → Kept new len (set bits at b)
+replaced {words = words} {old = old} {len = len} {at = at} {w = w} {v = v} b kept inside before after is_v is wrote =
+    let below : at < len = omega only (inside, kept.1) in
+    let here : at / 32 < length old = omega only (ap length before, kept.0, below) in
+    one_written at b w kept below (sym after ∙ is ∙ ap (λ it. set it (at / 32) w) before) λ k small.
+      wrote k small
+      ∙ ap (λ x. cond (eqb k (at % 32)) b (test_bit x k))
+          (sym (got {words = old} here is_v) ∙ ap (λ it. get_or it (at / 32) 0) before)
+
+bit_put : (v w k at : ℕ) → at < 32 → w ≡ bit_or v (1 * 2 ^ at % 2 ^ 32)
+    → test_bit w k ≡ cond (eqb k at) true (test_bit v k)
+bit_put v w k at small is =
+    ap (λ x. test_bit x k) is
+    ∙ test_bit-bit_or v (1 * 2 ^ at % 2 ^ 32) k
+    ∙ ap (λ x. test_bit v k || x) (one_bit at k small)
+    ∙ by_cases (test_bit v k) (eqb k at)
+  where
+    by_cases : (x y : Bool) → (x || y) ≡ cond y true x
+    by_cases true true = refl
+    by_cases true false = refl
+    by_cases false true = refl
+    by_cases false false = refl
+
+bit_taken : (v w k at : ℕ) → at < 32 → k < 32 → w ≡ bit_and v (2 ^ 32 - 1 - 1 * 2 ^ at % 2 ^ 32)
+    → test_bit w k ≡ cond (eqb k at) false (test_bit v k)
+bit_taken v w k at small low is =
+    ap (λ x. test_bit x k) is
+    ∙ test_bit-bit_and v (2 ^ 32 - 1 - 1 * 2 ^ at % 2 ^ 32) k
+    ∙ ap (λ x. test_bit v k && x)
+        (flipped (1 * 2 ^ at % 2 ^ 32) k (mod-lt (1 * 2 ^ at) omega)
+          ∙ (let yes : ltb k 32 ≡ true = grind only (low) in ap (λ x. x && not (test_bit (1 * 2 ^ at % 2 ^ 32) k)) yes)
+          ∙ ap not (one_bit at k small))
+    ∙ by_cases (test_bit v k) (eqb k at)
+  where
+    by_cases : (x y : Bool) → (x && not y) ≡ cond y false x
+    by_cases true true = refl
+    by_cases true false = refl
+    by_cases false true = refl
+    by_cases false false = refl
+
+pub impl-BitVec-2-put_at-in_bounds-value : needs.impl-BitVec-2-put_at-in_bounds-value-goal
+impl-BitVec-2-put_at-in_bounds-value known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    omega only (ap length known.deref_mut-word.ensures.before, kept.0, kept.1, known.requires)
+
+pub impl-BitVec-2-put_at-invariant_of-self : needs.impl-BitVec-2-put_at-invariant_of-self-goal
+impl-BitVec-2-put_at-invariant_of-self known =
+    let at = known.args.i in
+    let v = known.element-value.value in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let after = replaced {w = known.borrow-word.new} {v = v} known.args.x kept known.requires
+            known.deref_mut-word.ensures.before known.deref_mut-word.ensures.after known.element-value.is known.end-value
+            λ k small. elim known.if-x.branch [
+              | inl way ↦
+                  bit_put v known.borrow-word.new k (at % 32) omega way.end-word
+                  ∙ ap (λ b. cond (eqb k (at % 32)) b (test_bit v k)) (sym way.if-x.is)
+              | inr way ↦
+                  bit_taken v known.borrow-word.new k (at % 32) omega small way.end-word
+                  ∙ ap (λ b. cond (eqb k (at % 32)) b (test_bit v k)) (sym way.if-x.is)
+            ] in
+    record { sized = after.0; past = past_of after; }
+
+pub impl-BitVec-2-put_at-returns : needs.impl-BitVec-2-put_at-returns-goal
+impl-BitVec-2-put_at-returns known =
+    let at = known.args.i in
+    let v = known.element-value.value in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    known.end-self
+    ∙ is_of (replaced {w = known.borrow-word.new} {v = v} known.args.x kept known.requires
+      known.deref_mut-word.ensures.before known.deref_mut-word.ensures.after known.element-value.is known.end-value
+      λ k small. elim known.if-x.branch [
+        | inl way ↦
+            bit_put v known.borrow-word.new k (at % 32) omega way.end-word
+            ∙ ap (λ b. cond (eqb k (at % 32)) b (test_bit v k)) (sym way.if-x.is)
+        | inr way ↦
+            bit_taken v known.borrow-word.new k (at % 32) omega small way.end-word
+            ∙ ap (λ b. cond (eqb k (at % 32)) b (test_bit v k)) (sym way.if-x.is)
+      ])
+
+-- ---- Push and pop
+
+has_one : (b : Bool) (i : ℕ) → has [ b ] i ≡ cond (eqb i 0) b false
+has_one b zero = let yes : eqb 0 0 ≡ true = grind in ap (λ c. cond c b false) (sym yes)
+has_one b (suc i) = let no : eqb (suc i) 0 ≡ false = grind in ap (λ c. cond c b false) (sym no)
+
+has_last : (bits : List Bool) (b : Bool) (i : ℕ) → has (bits ++ [ b ]) i ≡ cond (eqb i (length bits)) b (has bits i)
+has_last bits b i =
+    has_append bits [ b ] i
+    ∙ ap (cond (ltb i (length bits)) (has bits i)) (has_one b (i - length bits))
+    ∙ (let cases : (i < length bits) ⊎ ((i ≡ length bits) ⊎ (length bits < i)) = omega in
+      elim cases [
+        | inl low ↦ grind only (low)
+        | inr (inl same) ↦ grind only (same)
+        | inr (inr high) ↦
+            let none : has bits i ≡ false = beyond bits i (omega only (high)) in
+            grind only (high, none)
+      ])
+
+bit_of_one : (b : Bool) (k : ℕ) → test_bit (cond b 1 0) k ≡ (eqb k 0 && b)
+bit_of_one true k = one-test_bit k ∙ grind
+bit_of_one false k = zero-test_bit k ∙ grind
+
+-- A bit after the last one, whichever word it goes to.
+one_after : {words new : List ℕ} {len next : ℕ} {bits : List Bool} (b : Bool)
+    → Kept words len bits → next ≡ len + 1 → length new ≡ needed next
+    → ((i : ℕ) → bit new i ≡ cond (eqb i len) b (bit words i))
+    → Kept new next (bits ++ [ b ])
+one_after {len = len} {bits = bits} b kept more size each =
+    (size, (let sum = length-append bits [ b ] in omega only (sum, kept.1, more)), λ i.
+      each i
+      ∙ ap (cond (eqb i len) b) (kept.2 i)
+      ∙ ap (λ n. cond (eqb i n) b (has bits i)) (sym kept.1)
+      ∙ sym (has_last bits b i))
+
+new_word : {words new : List ℕ} {len next w : ℕ} {bits : List Bool} (b : Bool)
+    → Kept words len bits → next ≡ len + 1 → len % 32 ≡ 0 → w ≡ cond b 1 0 → new ≡ words ++ [ w ]
+    → Kept new next (bits ++ [ b ])
+new_word {words = words} {len = len} {w = w} b kept more even is_w is =
+    one_after b kept more
+      (let sum = length-append words [ w ] in omega only (ap length is, sum, kept.0, more, even))
+      λ i.
+        ap (λ it. bit it i) is
+        ∙ bit_append words w i
+        ∙ ap (λ c. cond (eqb (i / 32) (length words)) c (bit words i)) (ap (λ v. test_bit v (i % 32)) is_w ∙ bit_of_one b (i % 32))
+        ∙ (let size : length words ≡ len / 32 = omega only (kept.0, even) in
+          let cases : (i / 32 ≡ len / 32) ⊎ (i / 32 ≡ len / 32 → ⊥) = omega in
+          elim cases [
+            | inl same ↦
+                let none : bit words i ≡ false = bit_beyond words i (omega only (same, size)) in
+                let turn : eqb (i % 32) 0 ≡ eqb i len = grind only (same, even) in
+                let word : eqb (i / 32) (length words) ≡ true = grind only (same, size) in
+                ap (λ c. cond c (eqb (i % 32) 0 && b) (bit words i)) word
+                ∙ ap (λ c. c && b) turn
+                ∙ last (eqb i len) b none
+            | inr other ↦
+                let word : eqb (i / 32) (length words) ≡ false = grind only (other, size) in
+                let turn : eqb i len ≡ false = grind only (other) in
+                ap (λ c. cond c (eqb (i % 32) 0 && b) (bit words i)) word ∙ ap (λ c. cond c b (bit words i)) (sym turn)
+          ])
+  where
+    last : (c b : Bool) {x : Bool} → x ≡ false → (c && b) ≡ cond c b x
+    last true _ _ = refl
+    last false _ out = sym out
+
+old_word : {words old written new : List ℕ} {len next v x : ℕ} {bits : List Bool} (b : Bool)
+    → Kept words len bits → next ≡ len + 1 → (len % 32 ≡ 0 → ⊥) → old ≡ words → written ≡ new
+    → get_elem? old (len / 32) ≡ some v
+    → x ≡ cond b 1 0
+    → written ≡ set old (len / 32) (bit_or v (x * 2 ^ (len % 32) % 2 ^ 32))
+    → Kept new next (bits ++ [ b ])
+old_word {words = words} {old = old} {len = len} {v = v} {x = x} b kept more odd before after is_v is_x is =
+    let at = len / 32 in
+    let s = len % 32 in
+    let w = bit_or v (x * 2 ^ s % 2 ^ 32) in
+    let whole = sym after ∙ is ∙ ap (λ it. set it at w) before in
+    let here : at < length words = omega only (kept.0, odd) in
+    let here' : at < length old = omega only (here, ap length before) in
+    one_after b kept more
+      (let same = length-set words at w in omega only (ap length whole, same, kept.0, more, odd))
+      λ i.
+        let small : i % 32 < 32 = omega in
+        let yes : ltb (i % 32) 32 ≡ true = grind only (small) in
+        ap (λ it. bit it i) whole
+        ∙ bit_set words at w i here
+        ∙ (let cases : (i / 32 ≡ at) ⊎ (i / 32 ≡ at → ⊥) = omega in
+          elim cases [
+            | inl same ↦
+                let word : eqb (i / 32) at ≡ true = grind only (same) in
+                let v_is : test_bit v (i % 32) ≡ bit words i =
+                        word_bit is_v here' (i % 32) small
+                        ∙ ap (bit old) (let e : 32 * at + i % 32 ≡ i = omega only (same) in e)
+                        ∙ ap (λ it. bit it i) before in
+                let x_is : test_bit (x * 2 ^ s % 2 ^ 32) (i % 32) ≡ (eqb i len && b) =
+                        test_bit-mod-two-pow 32 (x * 2 ^ s) (i % 32)
+                        ∙ ap (λ c. c && test_bit (x * 2 ^ s) (i % 32)) yes
+                        ∙ test_bit-mul-two-pow s x (i % 32)
+                        ∙ ap (λ c. leb s (i % 32) && c) (ap (λ d. test_bit d (i % 32 - s)) is_x ∙ bit_of_one b (i % 32 - s))
+                        ∙ (let turn : (leb s (i % 32) && eqb (i % 32 - s) 0) ≡ eqb i len = grind only (same) in
+                          regroup (leb s (i % 32)) (eqb (i % 32 - s) 0) b ∙ ap (λ c. c && b) turn) in
+                let none : eqb i len ≡ true → bit words i ≡ false =
+                        λ e. let e' : i ≡ len = grind only (e) in past_of kept i (omega only (e')) in
+                ap (λ c. cond c (test_bit w (i % 32)) (bit words i)) word
+                ∙ test_bit-bit_or v (x * 2 ^ s % 2 ^ 32) (i % 32)
+                ∙ ap (λ c. c || test_bit (x * 2 ^ s % 2 ^ 32) (i % 32)) v_is
+                ∙ ap (λ c. bit words i || c) x_is
+                ∙ last (eqb i len) b (bit words i) none
+            | inr other ↦
+                let word : eqb (i / 32) at ≡ false = grind only (other) in
+                let turn : eqb i len ≡ false = grind only (other) in
+                ap (λ c. cond c (test_bit w (i % 32)) (bit words i)) word ∙ ap (λ c. cond c b (bit words i)) (sym turn)
+          ])
+  where
+    regroup : (a b c : Bool) → (a && (b && c)) ≡ ((a && b) && c)
+    regroup true _ _ = refl
+    regroup false _ _ = refl
+
+    last : (c b x : Bool) → (c ≡ true → x ≡ false) → (x || (c && b)) ≡ cond c b x
+    last true b x out = ap (λ y. y || b) (out refl)
+    last false _ true _ = refl
+    last false _ false _ = refl
+
+pub impl-BitVec-2-push-expect-nbits-allowed : needs.impl-BitVec-2-push-expect-nbits-allowed-goal
+impl-BitVec-2-push-expect-nbits-allowed known missing =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let over = refused (sym known.target-width ∙ known.wide_words.address_space) known.checked_add.ensures.value missing in
+    omega only (over, kept.1)
+
+pub impl-BitVec-2-push-returns-clause-fits : needs.impl-BitVec-2-push-returns-clause-fits-goal
+impl-BitVec-2-push-returns-clause-fits known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let sum = checked (sym known.target-width ∙ known.wide_words.address_space) known.checked_add.ensures.value
+            known.expect-nbits.ensures.value in
+    omega only (sum.0, kept.1)
+
+pub impl-BitVec-2-push-invariant_of-self : needs.impl-BitVec-2-push-invariant_of-self-goal
+impl-BitVec-2-push-invariant_of-self known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let sum = checked (sym known.target-width ∙ known.wide_words.address_space) known.checked_add.ensures.value
+            known.expect-nbits.ensures.value in
+    let now = known.if-nbits-eq0 in
+    let after : Kept now.self-storage known.expect-nbits.result (known.args.self.old ++ [ known.args.elem ]) =
+            elim now.branch [
+              | inl way ↦
+                  new_word known.args.elem kept sum.1 way.if-nbits-eq0.is refl (way.self-storage-is ∙ way.push.ensures.value)
+              | inr way ↦
+                  old_word known.args.elem kept sum.1 way.if-nbits-eq0.is way.deref_mut.ensures.before
+                    (way.deref_mut.ensures.after ∙ sym way.self-storage-is) way.element-value.is refl way.end-value
+            ] in
+    record { sized = after.0; past = past_of after; }
+
+pub impl-BitVec-2-push-returns : needs.impl-BitVec-2-push-returns-goal
+impl-BitVec-2-push-returns known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let sum = checked (sym known.target-width ∙ known.wide_words.address_space) known.checked_add.ensures.value
+            known.expect-nbits.ensures.value in
+    let now = known.if-nbits-eq0 in
+    let after : Kept now.self-storage known.expect-nbits.result (known.args.self.old ++ [ known.args.elem ]) =
+            elim now.branch [
+              | inl way ↦
+                  new_word known.args.elem kept sum.1 way.if-nbits-eq0.is refl (way.self-storage-is ∙ way.push.ensures.value)
+              | inr way ↦
+                  old_word known.args.elem kept sum.1 way.if-nbits-eq0.is way.deref_mut.ensures.before
+                    (way.deref_mut.ensures.after ∙ sym way.self-storage-is) way.element-value.is refl way.end-value
+            ] in
+    known.end-self ∙ is_of after
+
+none_left : (bits : List Bool) → length bits ≡ 0 → bits ≡ []
+none_left [] _ = refl
+none_left (_ ∷ _) never = absurd (omega only (never))
+
+pub impl-BitVec-2-pop-returns-then-nbits-eq0-clause-last : needs.impl-BitVec-2-pop-returns-then-nbits-eq0-clause-last-goal
+impl-BitVec-2-pop-returns-then-nbits-eq0-clause-last known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    sym (get_elem?-eq-none known.args.self.old (omega only (known.if-nbits-eq0.is, kept.1)))
+
+pub impl-BitVec-2-pop-returns-then-nbits-eq0-clause-rest : needs.impl-BitVec-2-pop-returns-then-nbits-eq0-clause-rest-goal
+impl-BitVec-2-pop-returns-then-nbits-eq0-clause-rest known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let none : known.args.self.old ≡ [] = none_left known.args.self.old (omega only (known.if-nbits-eq0.is, kept.1)) in
+    known.end-self
+    ∙ sym (take_of_length-le known.args.self.old (omega only (known.if-nbits-eq0.is, kept.1)))
+
+pub impl-BitVec-2-pop-bit_at-bit-requires : needs.impl-BitVec-2-pop-bit_at-bit-requires-goal
+impl-BitVec-2-pop-bit_at-bit-requires known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    omega only (known.last.is, known.if-nbits-eq0.is, kept.1)
+
+pub impl-BitVec-2-pop-returns-clause-last : needs.impl-BitVec-2-pop-returns-clause-last-goal
+impl-BitVec-2-pop-returns-clause-last known =
+    let bits = known.args.self.old in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let last : known.last.result ≡ length bits - 1 = omega only (known.last.is, kept.1) in
+    ap some (known.bit_at-bit.ensures.value ∙ ap (has bits) last)
+    ∙ sym (get_elem?-eq-get_or bits false (omega only (known.if-nbits-eq0.is, kept.1)))
+
+pub impl-BitVec-2-pop-returns-clause-rest : needs.impl-BitVec-2-pop-returns-clause-rest-goal
+impl-BitVec-2-pop-returns-clause-rest known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    known.truncate.ensures.value
+    ∙ ap (λ n. take n known.args.self.old)
+        (let e : known.last.result ≡ length known.args.self.old - 1 = omega only (known.last.is, kept.1) in e)
+
+-- ---- In the middle
+
+has_first : (b : Bool) (bits : List Bool) (i : ℕ) → has (b ∷ bits) i ≡ cond (eqb i 0) b (has bits (i - 1))
+has_first b bits zero = let yes : eqb 0 0 ≡ true = grind in ap (λ c. cond c b (has bits 0)) (sym yes)
+has_first b bits (suc i) =
+    let no : eqb (suc i) 0 ≡ false = grind in
+    ap (has bits) (let e : i ≡ suc i - 1 = omega in e) ∙ ap (λ c. cond c b (has bits (suc i - 1))) (sym no)
+
+has_inserted : (bits : List Bool) (at : ℕ) (b : Bool) → at ≤ length bits
+    → (i : ℕ) → has (take at bits ++ b ∷ drop at bits) i ≡ opened (has bits) at b i
+has_inserted bits at b fits i =
+    let front : length (take at bits) ≡ at = length-take at bits ∙ omega only (fits) in
+    has_append (take at bits) (b ∷ drop at bits) i
+    ∙ ap (λ n. cond (ltb i n) (has (take at bits) i) (has (b ∷ drop at bits) (i - n))) front
+    ∙ (let cases : (i < at) ⊎ ((i ≡ at) ⊎ (at < i)) = omega in
+      elim cases [
+        | inl low ↦
+            let yes : ltb i at ≡ true = grind only (low) in
+            ap (λ c. cond c (has (take at bits) i) (has (b ∷ drop at bits) (i - at))) yes
+            ∙ has_take at bits i
+            ∙ ap (λ c. c && has bits i) yes
+            ∙ ap (λ c. cond c (has bits i) (cond (eqb i at) b (has bits (i - 1)))) (sym yes)
+        | inr (inl same) ↦
+            let no : ltb i at ≡ false = grind only (same) in
+            let turn : eqb i at ≡ true = grind only (same) in
+            let start : i - at ≡ 0 = omega only (same) in
+            ap (λ c. cond c (has (take at bits) i) (has (b ∷ drop at bits) (i - at))) no
+            ∙ ap (has (b ∷ drop at bits)) start
+            ∙ ap (λ c. cond c b (has bits (i - 1))) (sym turn)
+            ∙ ap (λ c. cond c (has bits i) (cond (eqb i at) b (has bits (i - 1)))) (sym no)
+        | inr (inr high) ↦
+            let no : ltb i at ≡ false = grind only (high) in
+            let turn : eqb i at ≡ false = grind only (high) in
+            let later : eqb (i - at) 0 ≡ false = grind only (high) in
+            ap (λ c. cond c (has (take at bits) i) (has (b ∷ drop at bits) (i - at))) no
+            ∙ has_first b (drop at bits) (i - at)
+            ∙ ap (λ c. cond c b (has (drop at bits) (i - at - 1))) later
+            ∙ has_drop at bits (i - at - 1)
+            ∙ ap (has bits) (let e : at + (i - at - 1) ≡ i - 1 = omega only (high) in e)
+            ∙ ap (λ c. cond c b (has bits (i - 1))) (sym turn)
+            ∙ ap (λ c. cond c (has bits i) (cond (eqb i at) b (has bits (i - 1)))) (sym no)
+      ])
+
+has_removed : (bits : List Bool) (at : ℕ) → at < length bits
+    → (i : ℕ) → has (take at bits ++ drop (at + 1) bits) i ≡ closed (has bits) at i
+has_removed bits at inside i =
+    let front : length (take at bits) ≡ at = length-take at bits ∙ omega only (inside) in
+    has_append (take at bits) (drop (at + 1) bits) i
+    ∙ ap (λ n. cond (ltb i n) (has (take at bits) i) (has (drop (at + 1) bits) (i - n))) front
+    ∙ (let cases : (i < at) ⊎ (at ≤ i) = omega in
+      elim cases [
+        | inl low ↦
+            let yes : ltb i at ≡ true = grind only (low) in
+            ap (λ c. cond c (has (take at bits) i) (has (drop (at + 1) bits) (i - at))) yes
+            ∙ has_take at bits i
+            ∙ ap (λ c. c && has bits i) yes
+            ∙ ap (λ c. cond c (has bits i) (has bits (i + 1))) (sym yes)
+        | inr high ↦
+            let no : ltb i at ≡ false = grind only (high) in
+            ap (λ c. cond c (has (take at bits) i) (has (drop (at + 1) bits) (i - at))) no
+            ∙ has_drop (at + 1) bits (i - at)
+            ∙ ap (has bits) (let e : at + 1 + (i - at) ≡ i + 1 = omega only (high) in e)
+            ∙ ap (λ c. cond c (has bits i) (has bits (i + 1))) (sym no)
+      ])
+
+-- Room for one more bit, which is 0 for now.
+Roomy : (words : List ℕ) (len : ℕ) (bits : List Bool) → Type 0
+Roomy words len bits = (length words ≡ needed (len + 1)) × ((i : ℕ) → bit words i ≡ has bits i)
+
+zero_word : {words new : List ℕ} {len : ℕ} {bits : List Bool} → Kept words len bits → len % 32 ≡ 0
+    → new ≡ words ++ [ 0 ] → Roomy new len bits
+unfolding Roomy
+zero_word {words = words} kept even is =
+    ((let sum = length-append words [ 0 ] in omega only (ap length is, sum, kept.0, even)), λ i.
+      ap (λ it. bit it i) is
+      ∙ bit_append words 0 i
+      ∙ (let cases : (i / 32 ≡ length words) ⊎ (i / 32 ≡ length words → ⊥) = omega in
+        elim cases [
+          | inl last ↦
+              let turn : eqb (i / 32) (length words) ≡ true = grind only (last) in
+              ap (λ c. cond c (test_bit 0 (i % 32)) (bit words i)) turn
+              ∙ zero-test_bit (i % 32)
+              ∙ sym (bit_beyond words i (omega only (last)))
+          | inr other ↦
+              let turn : eqb (i / 32) (length words) ≡ false = grind only (other) in
+              ap (λ c. cond c (test_bit 0 (i % 32)) (bit words i)) turn
+        ])
+      ∙ kept.2 i)
+
+room_there : {words new : List ℕ} {len : ℕ} {bits : List Bool} → Kept words len bits → (len % 32 ≡ 0 → ⊥) → new ≡ words
+    → Roomy new len bits
+unfolding Roomy
+room_there kept odd is = (omega only (ap length is, kept.0, odd), λ i. ap (λ it. bit it i) is ∙ kept.2 i)
+
+inserted : {words old written new : List ℕ} {len next at : ℕ} {bits : List Bool} (b : Bool)
+    → Roomy words len bits → length bits ≡ len → next ≡ len + 1 → at ≤ len
+    → old ≡ words → new ≡ written → Written (opened (bit old) at b) (length old) old written
+    → Kept new next (take at bits ++ b ∷ drop at bits)
+unfolding Roomy
+inserted {words = words} {old = old} {written = written} {new = new} {len = len} {next = next} {at = at} {bits = bits}
+    b (size, same) long more inside before after (keeps, wrote) =
+    let result = take at bits ++ b ∷ drop at bits in
+    let total : length result ≡ next =
+            length-append (take at bits) (b ∷ drop at bits)
+            ∙ (let front = length-take at bits in let back = length-drop at bits in omega only (front, back, long, inside, more)) in
+    let size' : length new ≡ needed next = omega only (ap length after, keeps, ap length before, size, more) in
+    let each : (j : ℕ) → bit old j ≡ has bits j = λ j. ap (λ it. bit it j) before ∙ same j in
+    (size', total, λ i.
+      let cases : (i < 32 * length old) ⊎ (32 * length old ≤ i) = omega in
+      elim cases [
+        | inl low ↦
+            let yes : ltb i (32 * length old) ≡ true = grind only (low) in
+            ap (λ it. bit it i) after
+            ∙ wrote i
+            ∙ ap (λ c. cond c (opened (bit old) at b i) (bit old i)) yes
+            ∙ (λ k. cond (ltb i at) (each i k) (cond (eqb i at) b (each (i - 1) k)))
+            ∙ sym (has_inserted bits at b (omega only (inside, long)) i)
+        | inr high ↦
+            bit_beyond new i (omega only (high, ap length after, keeps))
+            ∙ sym (beyond result i (omega only (high, total, ap length before, size, more)))
+      ])
+
+pub impl-BitVec-2-insert-expect-nbits-allowed : needs.impl-BitVec-2-insert-expect-nbits-allowed-goal
+impl-BitVec-2-insert-expect-nbits-allowed known missing =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let over = refused (sym known.target-width ∙ known.wide_words.address_space) known.checked_add.ensures.value missing in
+    inr (omega only (over, kept.1))
+
+pub impl-BitVec-2-insert-returns-clause-inside : needs.impl-BitVec-2-insert-returns-clause-inside-goal
+impl-BitVec-2-insert-returns-clause-inside known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let sum = checked (sym known.target-width ∙ known.wide_words.address_space) known.checked_add.ensures.value
+            known.expect-nbits.ensures.value in
+    (omega only (known.assert!if-at-len.is, known.assert!len.ensures.value), omega only (sum.0, kept.1))
+
+pub impl-BitVec-2-insert-open_at-requires : needs.impl-BitVec-2-insert-open_at-requires-goal
+unfolding Roomy
+impl-BitVec-2-insert-open_at-requires known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let room : Roomy known.if-nbits-eq0.self-storage known.fields_of-self.nbits known.args.self.old =
+            elim known.if-nbits-eq0.branch [
+              | inl way ↦ zero_word kept way.if-nbits-eq0.is (way.self-storage-is ∙ way.push.ensures.value)
+              | inr way ↦ room_there kept way.if-nbits-eq0.is way.self-storage-is
+            ] in
+    omega only
+      (ap length known.deref_mut.ensures.before, room.0, kept.1, known.assert!if-at-len.is, known.assert!len.ensures.value)
+
+pub impl-BitVec-2-insert-invariant_of-self : needs.impl-BitVec-2-insert-invariant_of-self-goal
+impl-BitVec-2-insert-invariant_of-self known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let sum = checked (sym known.target-width ∙ known.wide_words.address_space) known.checked_add.ensures.value
+            known.expect-nbits.ensures.value in
+    let room : Roomy known.if-nbits-eq0.self-storage known.fields_of-self.nbits known.args.self.old =
+            elim known.if-nbits-eq0.branch [
+              | inl way ↦ zero_word kept way.if-nbits-eq0.is (way.self-storage-is ∙ way.push.ensures.value)
+              | inr way ↦ room_there kept way.if-nbits-eq0.is way.self-storage-is
+            ] in
+    let after = inserted known.args.bit room kept.1 sum.1
+            (omega only (kept.1, known.assert!if-at-len.is, known.assert!len.ensures.value))
+            known.deref_mut.ensures.before (sym known.deref_mut.ensures.after) known.open_at.ensures.value in
+    record { sized = after.0; past = past_of after; }
+
+pub impl-BitVec-2-insert-returns : needs.impl-BitVec-2-insert-returns-goal
+impl-BitVec-2-insert-returns known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let sum = checked (sym known.target-width ∙ known.wide_words.address_space) known.checked_add.ensures.value
+            known.expect-nbits.ensures.value in
+    let room : Roomy known.if-nbits-eq0.self-storage known.fields_of-self.nbits known.args.self.old =
+            elim known.if-nbits-eq0.branch [
+              | inl way ↦ zero_word kept way.if-nbits-eq0.is (way.self-storage-is ∙ way.push.ensures.value)
+              | inr way ↦ room_there kept way.if-nbits-eq0.is way.self-storage-is
+            ] in
+    known.end-self
+    ∙ is_of (inserted known.args.bit room kept.1 sum.1
+      (omega only (kept.1, known.assert!if-at-len.is, known.assert!len.ensures.value))
+      known.deref_mut.ensures.before (sym known.deref_mut.ensures.after) known.open_at.ensures.value)
+
+-- The words after a bit was taken out, of which the last one may be one too many.
+removed : {words old written now new : List ℕ} {len at : ℕ} {bits : List Bool}
+    → Kept words len bits → at < length bits
+    → old ≡ words → now ≡ written → Written (closed (bit old) at) (length old) old written
+    → (((len - 1) % 32 ≡ 0) × (new ≡ take (length now - 1) now)) ⊎ (((len - 1) % 32 ≡ 0 → ⊥) × (new ≡ now))
+    → Kept new (len - 1) (take at bits ++ drop (at + 1) bits)
+removed {words = words} {old = old} {written = written} {now = now} {new = new} {len = len} {at = at} {bits = bits}
+    kept inside before after (keeps, wrote) end =
+    let result = take at bits ++ drop (at + 1) bits in
+    let total : length result ≡ len - 1 =
+            length-append (take at bits) (drop (at + 1) bits)
+            ∙ (let front = length-take at bits in let back = length-drop (at + 1) bits in omega only (front, back, kept.1, inside)) in
+    let each : (j : ℕ) → bit old j ≡ has bits j = λ j. ap (λ it. bit it j) before ∙ kept.2 j in
+    let long : length now ≡ needed len = omega only (ap length after, keeps, ap length before, kept.0) in
+    let size : length new ≡ needed (len - 1) = elim end [
+            | inl (even, is) ↦
+                let shorter = length-take (length now - 1) now in
+                omega only (ap length is, shorter, long, even, kept.1, inside)
+            | inr (odd, is) ↦ omega only (ap length is, long, odd, kept.1, inside)
+          ] in
+    let was : (i : ℕ) → i < 32 * length new → bit new i ≡ bit now i = λ i low. elim end [
+            | inl (even, is) ↦
+                let shorter = length-take (length now - 1) now in
+                ap (λ it. bit it i) is
+                ∙ ap (λ w. test_bit w (i % 32))
+                    (get_or-take (length now - 1) now (i / 32) 0 (omega only (low, ap length is, shorter)))
+            | inr (_, is) ↦ ap (λ it. bit it i) is
+          ] in
+    (size, total, λ i.
+      let cases : (i < 32 * length new) ⊎ (32 * length new ≤ i) = omega in
+      elim cases [
+        | inl low ↦
+            let yes : ltb i (32 * length old) ≡ true =
+                    grind only (let e : i < 32 * length old = omega only (low, size, ap length before, kept.0) in e) in
+            was i low
+            ∙ ap (λ it. bit it i) after
+            ∙ wrote i
+            ∙ ap (λ c. cond c (closed (bit old) at i) (bit old i)) yes
+            ∙ (λ k. cond (ltb i at) (each i k) (each (i + 1) k))
+            ∙ sym (has_removed bits at inside i)
+        | inr high ↦ bit_beyond new i high ∙ sym (beyond result i (omega only (high, total, size)))
+      ])
+
+pub impl-BitVec-2-remove-close_at-requires : needs.impl-BitVec-2-remove-close_at-requires-goal
+impl-BitVec-2-remove-close_at-requires known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    omega only
+      (ap length known.deref_mut.ensures.before, kept.0, kept.1, known.assert!if-at-len.is, known.assert!len.ensures.value)
+
+pub impl-BitVec-2-remove-overflow_sub-nbits : needs.impl-BitVec-2-remove-overflow_sub-nbits-goal
+impl-BitVec-2-remove-overflow_sub-nbits known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    omega only (kept.1, known.assert!if-at-len.is, known.assert!len.ensures.value)
+
+pub impl-BitVec-2-remove-invariant_of-self : needs.impl-BitVec-2-remove-invariant_of-self-goal
+impl-BitVec-2-remove-invariant_of-self known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let after = removed kept (omega only (known.assert!if-at-len.is, known.assert!len.ensures.value))
+            known.deref_mut.ensures.before (sym known.deref_mut.ensures.after) known.close_at.ensures.value
+            (elim known.if-nbits-eq0.branch [
+              | inl way ↦ inl (way.if-nbits-eq0.is, way.self-storage-is ∙ way.pop.ensures.rest)
+              | inr way ↦ inr (way.if-nbits-eq0.is, way.self-storage-is)
+            ]) in
+    record { sized = after.0; past = past_of after; }
+
+pub impl-BitVec-2-remove-returns-clause-rest : needs.impl-BitVec-2-remove-returns-clause-rest-goal
+impl-BitVec-2-remove-returns-clause-rest known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    known.end-self
+    ∙ is_of (removed kept (omega only (known.assert!if-at-len.is, known.assert!len.ensures.value))
+      known.deref_mut.ensures.before (sym known.deref_mut.ensures.after) known.close_at.ensures.value
+      (elim known.if-nbits-eq0.branch [
+        | inl way ↦ inl (way.if-nbits-eq0.is, way.self-storage-is ∙ way.pop.ensures.rest)
+        | inr way ↦ inr (way.if-nbits-eq0.is, way.self-storage-is)
+      ]))

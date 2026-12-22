@@ -1,0 +1,338 @@
+// Copyright 2026 The bit-vec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The loops over words. They do 32 bits at a time, and their contracts speak of single bits.
+
+ghost { from native.Bits use test_bit };
+ghost { from native.List use get_or };
+
+/// How many bits a word has.
+pub(crate) const BITS: usize = 32;
+
+/// How many words hold this many bits.
+#[inline]
+pub(crate) fn words_for(bits: usize) -> usize
+    ensures { result ≡ specs.words.needed bits }
+{
+    bits / BITS + (bits % BITS > 0) as usize
+}
+
+/// The lowest `count` bits.
+#[inline]
+pub(crate) fn mask_below(count: usize) -> u32
+    requires { count < 32 }
+    ensures { (i : ℕ) → test_bit result i ≡ ltb i count }
+{
+    (1 << count) - 1
+}
+
+/// The 32 bits from `at` on. What is past the last word reads as 0.
+#[inline]
+fn read_at(words: &[u32], at: usize) -> u32
+    requires { at < 32 * length words.now }
+    ensures { (i : ℕ) → i < 32 → test_bit result i ≡ specs.words.bit words.now (at + i) }
+{
+    let first = at / BITS;
+    let shift = at % BITS;
+    let low = words[first] >> shift;
+    if shift == 0 || first + 1 >= words.len() {
+        return low;
+    }
+    low | words[first + 1] << (BITS - shift)
+}
+
+// ---- All words of one list
+
+/// Clears the bits of the last word from `bits` on.
+#[inline]
+pub(crate) fn cut(words: &mut [u32], bits: usize)
+    requires { length words.old ≡ specs.words.needed bits }
+    ensures {
+        (length words.new ≡ length words.old)
+        × ((i : ℕ) → specs.words.bit words.new i ≡ (ltb i bits && specs.words.bit words.old i))
+    }
+{
+    if bits % BITS != 0 {
+        words[bits / BITS] &= mask_below(bits % BITS);
+    }
+}
+
+/// The word with 32 times this bit.
+#[inline]
+pub(crate) fn repeated(bit: bool) -> u32
+    ensures { (i : ℕ) → i < 32 → test_bit result i ≡ bit }
+{
+    if bit { u32::MAX } else { 0 }
+}
+
+/// Sets every bit of every word to `bit`.
+pub(crate) fn fill(words: &mut [u32], bit: bool)
+    ensures { specs.words.Written (λ _. bit) (length words.old) words.old words.new }
+{
+    let word = repeated(bit);
+    let mut i = 0;
+    while i < words.len() {
+        words[i] = word;
+        i += 1;
+    }
+}
+
+/// Flips every bit of every word.
+pub(crate) fn flip(words: &mut [u32])
+    ensures {
+        specs.words.Written (λ i. not (specs.words.bit words.old i)) (length words.old) words.old words.new
+    }
+{
+    let mut i = 0;
+    while i < words.len() {
+        words[i] = !words[i];
+        i += 1;
+    }
+}
+
+/// How many bits are 1. The sum can't overflow if they are those of a `BitVec`.
+pub(crate) fn count_ones(words: &[u32]) -> u64
+    ensures { result ≡ specs.words.tally (specs.words.bit words.now) (32 * length words.now) % 2 ^ 64 }
+{
+    let mut sum: u64 = 0;
+    let mut i = 0;
+    while i < words.len() {
+        sum = sum.wrapping_add(words[i].count_ones() as u64);
+        i += 1;
+    }
+    sum
+}
+
+/// Whether the first `bits` bits are 1.
+pub(crate) fn is_all(words: &[u32], bits: usize) -> bool
+    requires { length words.now ≡ specs.words.needed bits }
+    ensures yes { result ≡ true → (i : ℕ) → i < bits → specs.words.bit words.now i ≡ true }
+    ensures no { ((i : ℕ) → i < bits → specs.words.bit words.now i ≡ true) → result ≡ true }
+{
+    let whole = bits / BITS;
+    let mut i = 0;
+    while i < whole {
+        if words[i] != u32::MAX {
+            return false;
+        }
+        i += 1;
+    }
+    if bits % BITS == 0 {
+        return true;
+    }
+    let mask = mask_below(bits % BITS);
+    words[whole] & mask == mask
+}
+
+/// Whether every bit is 0.
+pub(crate) fn is_none(words: &[u32]) -> bool
+    ensures yes { result ≡ true → (i : ℕ) → specs.words.bit words.now i ≡ false }
+    ensures no { ((i : ℕ) → specs.words.bit words.now i ≡ false) → result ≡ true }
+{
+    let mut i = 0;
+    while i < words.len() {
+        if words[i] != 0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// ---- Moving bits
+
+/// Adds a bit at `at`, and moves those from there on up by one. The highest bit of all is lost.
+pub(crate) fn open_at(words: &mut [u32], at: usize, bit: bool)
+    requires { at < 32 * length words.old }
+    ensures {
+        specs.words.Written (specs.words.opened (specs.words.bit words.old) at bit) (length words.old) words.old
+          words.new
+    }
+{
+    let mut low = mask_below(at % BITS);
+    let mut carry = (bit as u32) << (at % BITS);
+    let mut i = at / BITS;
+    while i < words.len() {
+        let word = words[i];
+        words[i] = word & low | (word & !low) << 1 | carry;
+        low = 0;
+        carry = word >> 31;
+        i += 1;
+    }
+}
+
+/// Takes out the bit at `at`, and moves those after it down by one.
+pub(crate) fn close_at(words: &mut [u32], at: usize)
+    requires { at < 32 * length words.old }
+    ensures {
+        specs.words.Written (specs.words.closed (specs.words.bit words.old) at) (length words.old) words.old words.new
+    }
+{
+    let mut low = mask_below(at % BITS);
+    let mut i = at / BITS;
+    while i < words.len() {
+        let word = words[i];
+        let next = if i + 1 < words.len() { words[i + 1] } else { 0 };
+        words[i] = word & low | word >> 1 & !low | next << 31;
+        low = 0;
+        i += 1;
+    }
+}
+
+/// Adds words with the bits from `from` to before `until`. Bits past `until` may come along.
+pub(crate) fn copy_bits(words: &[u32], from: usize, until: usize, onto: &mut Vec<u32>)
+    requires { from ≤ until × until ≤ 32 * length words.now }
+    ensures size { length onto.new ≡ length onto.old + specs.words.needed (until - from) }
+    ensures bits {
+        (i : ℕ) → i < 32 * length onto.new
+        → specs.words.bit onto.new i
+          ≡ cond (ltb i (32 * length onto.old)) (specs.words.bit onto.old i)
+              (specs.words.bit words.now (from + (i - 32 * length onto.old)))
+    }
+{
+    let count = words_for(until - from);
+    onto.reserve(count);
+    let mut i = 0;
+    while i < count {
+        onto.push(read_at(words, from + i * BITS));
+        i += 1;
+    }
+}
+
+// ---- Two lists
+
+/// What an operation does to two words: the same to each pair of bits.
+pub(crate) trait Join {
+    ghost on_bits: { Bool → Bool → Bool };
+
+    fn join(a: u32, b: u32) -> u32
+        ensures { (i : ℕ) → i < 32 → test_bit result i ≡ on_bits (test_bit a i) (test_bit b i) };
+}
+
+macro_rules! joins {
+    ($($Name:ident $on_bits:path: $a:ident $b:ident $joined:expr;)*) => {$(
+        pub(crate) struct $Name;
+
+        impl Join for $Name {
+            ghost on_bits = { $on_bits };
+
+            #[inline]
+            fn join($a: u32, $b: u32) -> u32 {
+                $joined
+            }
+        }
+    )*};
+}
+
+joins! {
+    Or specs::or: a b a | b;
+    And specs::and: a b a & b;
+    Without specs::without: a b a & !b;
+    Xor specs::xor: a b a ^ b;
+    Nand specs::nand: a b !(a & b);
+    Nor specs::nor: a b !(a | b);
+    Xnor specs::xnor: a b !(a ^ b);
+}
+
+/// Joins the first `bits` bits with those of `other`, clears the rest, and says whether a word changed.
+pub(crate) fn join_with<J: Join>(words: &mut [u32], other: &[u32], bits: usize) -> bool
+    requires { (length words.old ≡ specs.words.needed bits) × (length other.now ≡ specs.words.needed bits) }
+    ensures {
+        (length words.new ≡ length words.old)
+        × ((i : ℕ)
+          → specs.words.bit words.new i
+            ≡ (ltb i bits && J-Join.on_bits (specs.words.bit words.old i) (specs.words.bit other.now i)))
+        × (result ≡ false → words.new ≡ words.old)
+        × (words.new ≡ words.old → result ≡ false)
+    }
+{
+    let whole = bits / BITS;
+    let mut changes = 0;
+    let mut i = 0;
+    while i < whole {
+        let word = words[i];
+        let joined = J::join(word, other[i]);
+        words[i] = joined;
+        changes |= word ^ joined;
+        i += 1;
+    }
+    if bits % BITS != 0 {
+        let word = words[whole];
+        let joined = J::join(word, other[whole]) & mask_below(bits % BITS);
+        words[whole] = joined;
+        changes |= word ^ joined;
+    }
+    changes != 0
+}
+
+// ---- Bytes
+
+/// Where there is no byte, 0.
+#[inline]
+fn byte_or_zero(bytes: &[u8], at: usize) -> u8
+    ensures { result ≡ get_or bytes.now at 0 }
+{
+    if at < bytes.len() { bytes[at] } else { 0 }
+}
+
+/// Four bytes as a word, the highest bit of the first one lowest.
+#[inline]
+fn word_of(a: u8, b: u8, c: u8, d: u8) -> u32
+    ensures {
+        (k : ℕ) → k < 32
+        → test_bit result k ≡ test_bit (get_or [ a, b, c, d ] (k / 8) 0) (7 - k % 8)
+    }
+{
+    ((a as u32) << 24 | (b as u32) << 16 | (c as u32) << 8 | d as u32).reverse_bits()
+}
+
+/// The bits of all bytes, the highest of each first.
+pub(crate) fn of_bytes(bytes: &[u8], count: usize) -> Vec<u32>
+    requires { count ≡ specs.words.needed (8 * length bytes.now) }
+    ensures size { length result ≡ count }
+    ensures bits { (i : ℕ) → specs.words.bit result i ≡ specs.bytes.bit bytes.now i }
+{
+    let mut words = Vec::with_capacity(count);
+    let mut i = 0;
+    while i < count {
+        let at = i * 4;
+        let word = if bytes.len() - at >= 4 {
+            word_of(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3])
+        } else {
+            word_of(
+                byte_or_zero(bytes, at),
+                byte_or_zero(bytes, at + 1),
+                byte_or_zero(bytes, at + 2),
+                byte_or_zero(bytes, at + 3),
+            )
+        };
+        words.push(word);
+        i += 1;
+    }
+    words
+}
+
+/// The byte with the eight bits from `8 * at` on, the first of them highest.
+#[inline]
+fn byte_at(words: &[u32], at: usize) -> u8
+    requires { at < 4 * length words.now }
+    ensures { (k : ℕ) → k < 8 → test_bit result k ≡ specs.words.bit words.now (8 * at + (7 - k)) }
+{
+    ((words[at / 4] >> (at % 4 * 8) & 0xff) as u8).reverse_bits()
+}
+
+/// The first `count` bytes of the words, the first bit of each highest.
+pub(crate) fn to_bytes(words: &[u32], count: usize) -> Vec<u8>
+    requires { count ≤ 4 * length words.now }
+    ensures {
+        result ≡ specs.words.table count λ j. specs.words.packed (λ k. specs.words.bit words.now (8 * j + (7 - k))) 8
+    }
+{
+    let mut bytes = Vec::with_capacity(count);
+    let mut i = 0;
+    while i < count {
+        bytes.push(byte_at(words, i));
+        i += 1;
+    }
+    bytes
+}

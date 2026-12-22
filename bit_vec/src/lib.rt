@@ -1,0 +1,493 @@
+// Copyright 2026 The bit-vec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A growable list of booleans, 32 to a word.
+//!
+//! It does what `BitVec` of the Rust crate `bit-vec` does. A contract sees the list of the bits.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod filling;
+mod iter;
+mod traits;
+mod words;
+
+use std::marker::Model;
+
+pub use iter::{Blocks, IntoIter, Iter};
+use words::{And, BITS, Join, Nand, Nor, Or, Without, Xnor, Xor, words_for};
+
+/// There are just enough words, and the bits past the end are 0.
+pub struct BitVec {
+    storage: Vec<u32>,
+    nbits: usize,
+
+    ghost sized: { length storage ≡ specs.words.needed nbits },
+    ghost past: { (i : ℕ) → nbits ≤ i → specs.words.bit storage i ≡ false },
+}
+
+impl Model for BitVec {
+    ghost Value = { List Bool };
+    ghost BitVec = { λ storage nbits. specs.words.bits_of storage nbits };
+}
+
+impl Drop for BitVec {
+    fn drop(&mut self);
+}
+
+/// Making one.
+impl BitVec {
+    #[inline]
+    pub fn new() -> BitVec
+        ensures { result ≡ [] }
+    {
+        BitVec { storage: Vec::new(), nbits: 0 }
+    }
+
+    /// With `len` bits, all of them `bit`.
+    pub fn from_elem(len: usize, bit: bool) -> BitVec
+        ensures { result ≡ specs.replicate len bit }
+    {
+        let mut storage = vec![words::repeated(bit); words_for(len)];
+        words::cut(&mut storage, len);
+        BitVec { storage, nbits: len }
+    }
+
+    /// Without bits, and with room for `capacity` of them.
+    #[inline]
+    pub fn with_capacity(capacity: usize) -> BitVec
+        ensures { result ≡ [] }
+    {
+        BitVec { storage: Vec::with_capacity(words_for(capacity)), nbits: 0 }
+    }
+
+    /// Eight bits for each byte, its highest bit first. It panics if there are more bits than a `usize` can count.
+    pub fn from_bytes(bytes: &[u8]) -> BitVec
+        ensures { result ≡ specs.bytes.to_bits bytes.now }
+        ensures fits { 8 * length bytes.now < 2 ^ 64 }
+        panics_only_if { 2 ^ 64 ≤ 8 * length bytes.now }
+    {
+        let nbits = bytes.len().checked_mul(8).expect("capacity overflow");
+        BitVec { storage: words::of_bytes(bytes, words_for(nbits)), nbits }
+    }
+}
+
+/// One bit, and the ends.
+impl BitVec {
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.nbits
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.len() == 0
+    }
+
+    /// The bit at `i`, or `None` past the end.
+    #[inline]
+    pub fn get(&self, i: usize) -> Option<bool>
+        ensures { result ≡ specs.get_elem? self.now i }
+    {
+        if i < self.len() { Some(self.bit_at(i)) } else { None }
+    }
+
+    #[inline]
+    fn bit_at(&self, i: usize) -> bool
+        requires { i < length self.now }
+        ensures { result ≡ specs.has self.now i }
+    {
+        self.storage[i / BITS] >> (i % BITS) & 1 == 1
+    }
+
+    /// It panics if `i` is past the end.
+    #[inline]
+    pub fn set(&mut self, i: usize, x: bool)
+        ensures { self.new ≡ specs.set self.old i x }
+        ensures inside { i < length self.old }
+        panics_only_if { length self.old ≤ i }
+    {
+        assert!(i < self.len(), "index out of bounds");
+        self.put_at(i, x);
+    }
+
+    #[inline]
+    fn put_at(&mut self, i: usize, x: bool)
+        requires { i < length self.old }
+        ensures { self.new ≡ specs.set self.old i x }
+    {
+        let word = &mut self.storage[i / BITS];
+        if x {
+            *word |= 1 << (i % BITS);
+        } else {
+            *word &= !(1 << (i % BITS));
+        }
+    }
+
+    /// Adds a bit at the end. It panics if there are `usize::MAX` already.
+    #[inline]
+    pub fn push(&mut self, elem: bool)
+        ensures { self.new ≡ self.old ++ [ elem ] }
+        ensures fits { length self.old + 1 < 2 ^ 64 }
+        panics_only_if { 2 ^ 64 ≤ length self.old + 1 }
+    {
+        let nbits = self.nbits.checked_add(1).expect("Capacity overflow");
+        if self.nbits % BITS == 0 {
+            self.storage.push(elem as u32);
+        } else {
+            self.storage[self.nbits / BITS] |= (elem as u32) << (self.nbits % BITS);
+        }
+        self.nbits = nbits;
+    }
+
+    /// Adds a bit at the end if there is room for it, and else gives it back.
+    #[inline]
+    pub fn push_within_capacity(&mut self, bit: bool) -> Result<(), bool>
+        ensures {
+            ((result ≡ Ok tt) × (self.new ≡ self.old ++ [ bit ])) ⊎ ((result ≡ Err bit) × (self.new ≡ self.old))
+        }
+    {
+        if self.len() == self.capacity() {
+            return Err(bit);
+        }
+        self.push(bit);
+        Ok(())
+    }
+
+    /// Takes the last bit away, or gives `None` if there is none.
+    #[inline]
+    pub fn pop(&mut self) -> Option<bool>
+        ensures last { result ≡ specs.get_elem? self.old (length self.old - 1) }
+        ensures rest { self.new ≡ take (length self.old - 1) self.old }
+    {
+        if self.nbits == 0 {
+            return None;
+        }
+        let last = self.nbits - 1;
+        let bit = self.bit_at(last);
+        self.truncate(last);
+        Some(bit)
+    }
+
+    /// Adds a bit at `at`, before the one that is there. It panics if `at` is past the end, or if there are
+    /// `usize::MAX` bits already.
+    pub fn insert(&mut self, at: usize, bit: bool)
+        ensures { self.new ≡ take at self.old ++ bit ∷ drop at self.old }
+        ensures inside { at ≤ length self.old × length self.old + 1 < 2 ^ 64 }
+        panics_only_if { length self.old < at ⊎ 2 ^ 64 ≤ length self.old + 1 }
+    {
+        assert!(at <= self.len(), "insertion index should be <= len");
+        let nbits = self.nbits.checked_add(1).expect("capacity overflow");
+        if self.nbits % BITS == 0 {
+            self.storage.push(0);
+        }
+        words::open_at(&mut self.storage, at, bit);
+        self.nbits = nbits;
+    }
+
+    /// Takes the bit at `at` out. It panics if `at` is past the end.
+    pub fn remove(&mut self, at: usize) -> bool
+        ensures removed { result ≡ specs.has self.old at }
+        ensures rest { self.new ≡ take at self.old ++ drop (at + 1) self.old }
+        ensures inside { at < length self.old }
+        panics_only_if { length self.old ≤ at }
+    {
+        assert!(at < self.len(), "removal index should be < len");
+        let bit = self.bit_at(at);
+        words::close_at(&mut self.storage, at);
+        self.nbits -= 1;
+        if self.nbits % BITS == 0 {
+            self.storage.pop();
+        }
+        bit
+    }
+}
+
+/// How long it is.
+impl BitVec {
+    /// Keeps the first `len` bits. If there aren't more, nothing changes.
+    #[inline]
+    pub fn truncate(&mut self, len: usize)
+        ensures { self.new ≡ take len self.old }
+    {
+        if len < self.nbits {
+            self.storage.truncate(words_for(len));
+            words::cut(&mut self.storage, len);
+            self.nbits = len;
+        }
+    }
+
+    /// Adds `n` bits, all of them `value`. It panics if there were more than `usize::MAX` then.
+    pub fn grow(&mut self, n: usize, value: bool)
+        ensures { self.new ≡ self.old ++ specs.replicate n value }
+        ensures fits { length self.old + n < 2 ^ 64 }
+        panics_only_if { 2 ^ 64 ≤ length self.old + n }
+    {
+        let nbits = self.nbits.checked_add(n).expect("capacity overflow");
+        if value && self.nbits % BITS != 0 {
+            self.storage[self.nbits / BITS] |= u32::MAX << (self.nbits % BITS);
+        }
+        self.storage.resize(words_for(nbits), words::repeated(value));
+        words::cut(&mut self.storage, nbits);
+        self.nbits = nbits;
+    }
+
+    /// Moves all bits of `other` to the end. It panics if there were more than `usize::MAX` then.
+    pub fn append(&mut self, other: &mut BitVec)
+        ensures joins { self.new ≡ self.old ++ other.old }
+        ensures empties { other.new ≡ [] }
+        ensures fits { length self.old + length other.old < 2 ^ 64 }
+        panics_only_if { 2 ^ 64 ≤ length self.old + length other.old }
+    {
+        self.extend_from_bits(other);
+        other.remove_all();
+    }
+
+    /// The same, but `other` keeps its bits.
+    fn extend_from_bits(&mut self, other: &BitVec)
+        ensures { self.new ≡ self.old ++ other.now }
+        ensures fits { length self.old + length other.now < 2 ^ 64 }
+        panics_only_if { 2 ^ 64 ≤ length self.old + length other.now }
+    {
+        let nbits = self.nbits.checked_add(other.nbits).expect("capacity overflow");
+        if other.nbits == 0 {
+            return;
+        }
+        let used = self.nbits % BITS;
+        let mut from = 0;
+        if used != 0 {
+            self.storage[self.nbits / BITS] |= other.storage[0] << used;
+            from = (BITS - used).min(other.nbits);
+        }
+        words::copy_bits(&other.storage, from, other.nbits, &mut self.storage);
+        self.nbits = nbits;
+    }
+
+    /// Takes away the bits from `at` on, and gives them. It panics if `at` is past the end.
+    pub fn split_off(&mut self, at: usize) -> BitVec
+        ensures front { self.new ≡ take at self.old }
+        ensures rest { result ≡ drop at self.old }
+        ensures inside { at ≤ length self.old }
+        panics_only_if { length self.old < at }
+    {
+        assert!(at <= self.len(), "`at` out of bounds");
+        let other = self.bits_from(at);
+        self.truncate(at);
+        other
+    }
+
+    fn bits_from(&self, at: usize) -> BitVec
+        requires { at ≤ length self.now }
+        ensures { result ≡ drop at self.now }
+    {
+        let mut storage = Vec::new();
+        words::copy_bits(&self.storage, at, self.nbits, &mut storage);
+        BitVec { storage, nbits: self.nbits - at }
+    }
+
+    /// Takes all bits away.
+    #[inline]
+    pub fn remove_all(&mut self)
+        ensures { self.new ≡ [] }
+    {
+        self.storage.clear();
+        self.nbits = 0;
+    }
+
+    /// Makes room for at least `additional` more bits. It panics if there were more than `usize::MAX` then.
+    #[inline]
+    pub fn reserve(&mut self, additional: usize)
+        ensures { self.new ≡ self.old }
+        ensures fits { length self.old + additional < 2 ^ 64 }
+        panics_only_if { 2 ^ 64 ≤ length self.old + additional }
+    {
+        let wanted = self.nbits.checked_add(additional).expect("capacity overflow");
+        self.storage.reserve(words_for(wanted) - self.storage.len());
+    }
+
+    /// The same, but it doesn't ask for more room than that.
+    pub fn reserve_exact(&mut self, additional: usize)
+        ensures { self.new ≡ self.old }
+        ensures fits { length self.old + additional < 2 ^ 64 }
+        panics_only_if { 2 ^ 64 ≤ length self.old + additional }
+    {
+        let wanted = self.nbits.checked_add(additional).expect("capacity overflow");
+        self.storage.reserve_exact(words_for(wanted) - self.storage.len());
+    }
+
+    /// How many bits there is room for.
+    #[inline]
+    pub fn capacity(&self) -> usize
+        ensures { length self.now ≤ result }
+    {
+        self.storage.capacity().saturating_mul(BITS)
+    }
+
+    /// Gives back the room that isn't needed.
+    pub fn shrink_to_fit(&mut self)
+        ensures { self.new ≡ self.old }
+    {
+        self.storage.shrink_to_fit();
+    }
+}
+
+/// All bits at once.
+impl BitVec {
+    /// Sets all bits to `bit`.
+    pub fn fill(&mut self, bit: bool)
+        ensures { self.new ≡ specs.replicate (length self.old) bit }
+    {
+        words::fill(&mut self.storage, bit);
+        words::cut(&mut self.storage, self.nbits);
+    }
+
+    /// `fill(true)`, which the Rust crate prefers.
+    #[inline]
+    pub fn set_all(&mut self)
+        ensures { self.new ≡ specs.replicate (length self.old) true }
+    {
+        self.fill(true);
+    }
+
+    /// `fill(false)`, which the Rust crate prefers. The length stays as it is.
+    #[inline]
+    pub fn clear(&mut self)
+        ensures { self.new ≡ specs.replicate (length self.old) false }
+    {
+        self.fill(false);
+    }
+
+    /// Flips all bits.
+    pub fn negate(&mut self)
+        ensures { self.new ≡ specs.map not self.old }
+    {
+        words::flip(&mut self.storage);
+        words::cut(&mut self.storage, self.nbits);
+    }
+
+    /// Whether every bit is 1. So it is if there is none.
+    pub fn all(&self) -> bool
+        ensures { result ≡ specs.every self.now }
+    {
+        words::is_all(&self.storage, self.nbits)
+    }
+
+    /// Whether any bit is 1.
+    #[inline]
+    pub fn any(&self) -> bool
+        ensures { result ≡ specs.some self.now }
+    {
+        !self.none()
+    }
+
+    /// Whether every bit is 0. So it is if there is none.
+    pub fn none(&self) -> bool
+        ensures { result ≡ not (specs.some self.now) }
+    {
+        words::is_none(&self.storage)
+    }
+
+    /// How many bits are 1.
+    pub fn count_ones(&self) -> u64
+        ensures { result ≡ specs.ones self.now }
+    {
+        words::count_ones(&self.storage)
+    }
+
+    /// How many bits are 0.
+    pub fn count_zeros(&self) -> u64
+        ensures { result ≡ specs.zeros self.now }
+    {
+        self.len() as u64 - self.count_ones()
+    }
+
+    /// Eight bits to a byte, the first of them highest. Zeros fill up the last byte.
+    pub fn to_bytes(&self) -> Vec<u8>
+        ensures { result ≡ specs.bytes.of_bits self.now }
+    {
+        words::to_bytes(&self.storage, self.nbits / 8 + (self.nbits % 8 > 0) as usize)
+    }
+
+    /// The words, with the first bit lowest and zeros after the last one.
+    #[inline]
+    pub fn storage(&self) -> &[u32]
+        ensures { result.now ≡ specs.words.words_of self.now }
+    {
+        &self.storage
+    }
+
+    /// Whether the bits are the same as in the slice. It panics if they aren't as many.
+    pub fn eq_vec(&self, v: &[bool]) -> bool
+        ensures { result ≡ specs.equal self.now v.now }
+        ensures sizes { length self.now ≡ length v.now }
+        panics_only_if { length self.now ≢ length v.now }
+    {
+        assert!(self.len() == v.len(), "the lengths differ");
+        let mut i = 0;
+        while i < v.len() {
+            if self.bit_at(i) != v[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+}
+
+macro_rules! join {
+    ($($(#[$doc:meta])* $name:ident $Join:ident $on_bits:path;)*) => {
+        /// Two vectors of the same length. Each method changes the first, and says whether a bit is another one now. It
+        /// panics if the lengths differ.
+        impl BitVec {
+            $(
+                $(#[$doc])*
+                #[inline]
+                pub fn $name(&mut self, other: &BitVec) -> bool
+                    ensures { self.new ≡ specs.joined $on_bits self.old other.now }
+                    ensures changed { result ≡ not (specs.equal self.old self.new) }
+                    ensures sizes { length self.old ≡ length other.now }
+                    panics_only_if { length self.old ≢ length other.now }
+                {
+                    assert!(self.len() == other.len(), "the lengths differ");
+                    self.join::<$Join>(other)
+                }
+            )*
+        }
+    };
+}
+
+join! {
+    /// 1 where either has 1.
+    or Or specs::or;
+    /// 1 where both have 1.
+    and And specs::and;
+    /// 1 where the first has 1 and the other 0.
+    difference Without specs::without;
+    /// 1 where they differ.
+    xor Xor specs::xor;
+    /// 0 where both have 1.
+    nand Nand specs::nand;
+    /// 0 where either has 1.
+    nor Nor specs::nor;
+    /// 0 where they differ.
+    xnor Xnor specs::xnor;
+    /// The same as `or`, which the Rust crate prefers.
+    union Or specs::or;
+    /// The same as `and`, which the Rust crate prefers.
+    intersect And specs::and;
+}
+
+impl BitVec {
+    fn join<J: Join>(&mut self, other: &BitVec) -> bool
+        requires { length self.old ≡ length other.now }
+        ensures { self.new ≡ specs.joined J-Join.on_bits self.old other.now }
+        ensures changed { result ≡ not (specs.equal self.old self.new) }
+    {
+        words::join_with::<J>(&mut self.storage, &other.storage, self.nbits)
+    }
+}

@@ -1,0 +1,236 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the loops over bytes, whose highest bit comes first.
+from RattleGenerated.Prelude use ThisTarget
+mod Bytes {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.BitOrder use ReversesBits
+use Rattle.bit_vec.crate.needs {𝓁} as needs
+from Rattle.bit_vec.crate.proofs.Loops {𝓁} use push_step, word_bit
+from Rattle.bit_vec.crate.proofs.Words use packed_is
+use Rattle.bit_vec.specs.Bytes as bytes
+from Rattle.bit_vec.specs.Lemmas.Bits use bit_beyond, got
+from Rattle.bit_vec.specs.Words use bit, packed, table
+from native.Bits use
+    test_bit, test_bit-bit_and, test_bit-bit_or, test_bit-div-two-pow, test_bit-mod-two-pow, test_bit-mul-two-pow,
+    test_bit-two-pow-sub-one, test_bit_def, test_bit_of_lt-two-pow, zero-test_bit
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, get_or-eq_default, length
+from native.Nat use mod-eq_of_lt
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+turned_around : {width n reversed : ℕ} → ReversesBits width n reversed
+    → (k : ℕ) → k < width → test_bit reversed k ≡ test_bit n (width - 1 - k)
+turned_around {width = width} {n = n} {reversed = reversed} is k small =
+    test_bit_def reversed k ∙ ap (λ d. eqb d 1) (is k small) ∙ sym (test_bit_def n (width - 1 - k))
+
+-- ---- Four bytes
+
+-- Where the byte `x` is, after a shift up by `s`.
+here_is : (x s i : ℕ) → s ≤ i → i < 32 → test_bit (x * 2 ^ s % 2 ^ 32) i ≡ test_bit x (i - s)
+here_is x s i low small =
+    let yes : ltb i 32 ≡ true = grind only (small) in
+    let after : leb s i ≡ true = grind only (low) in
+    test_bit-mod-two-pow 32 (x * 2 ^ s) i
+    ∙ ap (λ c. c && test_bit (x * 2 ^ s) i) yes
+    ∙ test_bit-mul-two-pow s x i
+    ∙ ap (λ c. c && test_bit x (i - s)) after
+
+not_here : (x s i : ℕ) → x < 2 ^ 8 → i < 32 → (i < s) ⊎ (s + 8 ≤ i) → test_bit (x * 2 ^ s % 2 ^ 32) i ≡ false
+not_here x s i fits small out =
+    let yes : ltb i 32 ≡ true = grind only (small) in
+    test_bit-mod-two-pow 32 (x * 2 ^ s) i
+    ∙ ap (λ c. c && test_bit (x * 2 ^ s) i) yes
+    ∙ test_bit-mul-two-pow s x i
+    ∙ elim out [
+      | inl early ↦
+          let no : leb s i ≡ false = grind only (early) in ap (λ c. c && test_bit x (i - s)) no
+      | inr late ↦
+          let none : test_bit x (i - s) ≡ false = test_bit_of_lt-two-pow 8 x (i - s) fits (omega only (late)) in
+          let after : leb s i ≡ true = grind only (late) in
+          ap (λ c. c && test_bit x (i - s)) after ∙ none
+    ]
+
+big_endian : (a b c d i : ℕ) → a < 2 ^ 8 → b < 2 ^ 8 → c < 2 ^ 8 → d < 2 ^ 8 → i < 32
+    → test_bit (bit_or (bit_or (bit_or (a * 2 ^ 24 % 2 ^ 32) (b * 2 ^ 16 % 2 ^ 32)) (c * 2 ^ 8 % 2 ^ 32)) d) i
+      ≡ test_bit (get_or [ a, b, c, d ] ((31 - i) / 8) 0) (7 - (31 - i) % 8)
+big_endian a b c d i fits_a fits_b fits_c fits_d small =
+    let first = a * 2 ^ 24 % 2 ^ 32 in
+    let second = b * 2 ^ 16 % 2 ^ 32 in
+    let third = c * 2 ^ 8 % 2 ^ 32 in
+    let apart : test_bit (bit_or (bit_or (bit_or first second) third) d) i
+              ≡ (((test_bit first i || test_bit second i) || test_bit third i) || test_bit d i) =
+            test_bit-bit_or (bit_or (bit_or first second) third) d i
+            ∙ ap (λ x. x || test_bit d i)
+                (test_bit-bit_or (bit_or first second) third i
+                  ∙ ap (λ x. x || test_bit third i) (test_bit-bit_or first second i)) in
+    let cases : (24 ≤ i) ⊎ ((16 ≤ i × i < 24) ⊎ ((8 ≤ i × i < 16) ⊎ (i < 8))) = omega in
+    elim cases [
+      | inl top ↦
+          let one = here_is a 24 i top small in
+          let two = not_here b 16 i fits_b small (inr (omega only (top))) in
+          let three = not_here c 8 i fits_c small (inr (omega only (top))) in
+          let four : test_bit d i ≡ false = test_bit_of_lt-two-pow 8 d i fits_d (omega only (top)) in
+          let word : (31 - i) / 8 ≡ 0 = omega only (top, small) in
+          let place : i - 24 ≡ 7 - (31 - i) % 8 = omega only (top, small) in
+          apart ∙ grind only (one, two, three, four) ∙ ap (test_bit a) place
+          ∙ ap (λ j. test_bit (get_or [ a, b, c, d ] j 0) (7 - (31 - i) % 8)) (sym word)
+      | inr (inl mid) ↦
+          let one = not_here a 24 i fits_a small (inl mid.1) in
+          let two = here_is b 16 i mid.0 small in
+          let three = not_here c 8 i fits_c small (inr (omega only (mid))) in
+          let four : test_bit d i ≡ false = test_bit_of_lt-two-pow 8 d i fits_d (omega only (mid)) in
+          let word : (31 - i) / 8 ≡ 1 = omega only (mid) in
+          let place : i - 16 ≡ 7 - (31 - i) % 8 = omega only (mid) in
+          apart ∙ grind only (one, two, three, four) ∙ ap (test_bit b) place
+          ∙ ap (λ j. test_bit (get_or [ a, b, c, d ] j 0) (7 - (31 - i) % 8)) (sym word)
+      | inr (inr (inl mid)) ↦
+          let one = not_here a 24 i fits_a small (inl (omega only (mid))) in
+          let two = not_here b 16 i fits_b small (inl mid.1) in
+          let three = here_is c 8 i mid.0 small in
+          let four : test_bit d i ≡ false = test_bit_of_lt-two-pow 8 d i fits_d mid.0 in
+          let word : (31 - i) / 8 ≡ 2 = omega only (mid) in
+          let place : i - 8 ≡ 7 - (31 - i) % 8 = omega only (mid) in
+          apart ∙ grind only (one, two, three, four) ∙ ap (test_bit c) place
+          ∙ ap (λ j. test_bit (get_or [ a, b, c, d ] j 0) (7 - (31 - i) % 8)) (sym word)
+      | inr (inr (inr low)) ↦
+          let one = not_here a 24 i fits_a small (inl (omega only (low))) in
+          let two = not_here b 16 i fits_b small (inl (omega only (low))) in
+          let three = not_here c 8 i fits_c small (inl low) in
+          let word : (31 - i) / 8 ≡ 3 = omega only (low) in
+          let place : i ≡ 7 - (31 - i) % 8 = omega only (low) in
+          apart ∙ grind only (one, two, three) ∙ ap (test_bit d) place
+          ∙ ap (λ j. test_bit (get_or [ a, b, c, d ] j 0) (7 - (31 - i) % 8)) (sym word)
+    ]
+
+pub words-word_of-returns : needs.words-word_of-returns-goal
+words-word_of-returns known k small =
+    let a = known.args.a in
+    let b = known.args.b in
+    let c = known.args.c in
+    let d = known.args.d in
+    let back : 31 - (31 - k) ≡ k = omega only (small) in
+    turned_around {width = 32} known.reverse_bits.ensures.value k small
+    ∙ big_endian a b c d (31 - k) known.ranges.a known.ranges.b known.ranges.c known.ranges.d omega
+    ∙ ap (λ n. test_bit (get_or [ a, b, c, d ] (n / 8) 0) (7 - n % 8)) back
+
+pub words-byte_or_zero-returns : needs.words-byte_or_zero-returns-goal
+words-byte_or_zero-returns known = elim known.if-at-len.branch [
+  | inl way ↦
+      way.value-is
+      ∙ sym (got {words = known.args.bytes.now} (omega only (way.if-at-len.is, known.len.ensures.value)) way.element-bytes.is)
+  | inr way ↦
+      way.value-is
+      ∙ sym (get_or-eq_default known.args.bytes.now 0 (omega only (way.if-at-len.is, known.len.ensures.value)))
+]
+
+four_of : (all : List ℕ) (at a b c d m : ℕ) → m < 4
+    → a ≡ get_or all at 0 → b ≡ get_or all (at + 1) 0 → c ≡ get_or all (at + 2) 0 → d ≡ get_or all (at + 3) 0
+    → ◌≡◌ {A = ℕ} (get_or [ a, b, c, d ] m 0) (get_or all (at + m) 0)
+four_of all at _ _ _ _ zero _ is_a _ _ _ = is_a ∙ ap (λ n. get_or all n 0) (let e : at ≡ at + 0 = omega in e)
+four_of _ _ _ _ _ _ (suc zero) _ _ is_b _ _ = is_b
+four_of _ _ _ _ _ _ (suc (suc zero)) _ _ _ is_c _ = is_c
+four_of _ _ _ _ _ _ (suc (suc (suc zero))) _ _ _ _ is_d = is_d
+four_of _ _ _ _ _ _ (suc (suc (suc (suc _)))) never _ _ _ _ = absurd (omega never)
+
+word_step : (all : List ℕ) (at j w a b c d : ℕ) → at ≡ j * 4
+    → a ≡ get_or all at 0 → b ≡ get_or all (at + 1) 0 → c ≡ get_or all (at + 2) 0 → d ≡ get_or all (at + 3) 0
+    → ((k : ℕ) → k < 32 → test_bit w k ≡ test_bit (get_or [ a, b, c, d ] (k / 8) 0) (7 - k % 8))
+    → (k : ℕ) → k < 32 → test_bit w k ≡ bytes.bit all (32 * j + k)
+word_step all at j w a b c d is_at is_a is_b is_c is_d word k small =
+    word k small
+    ∙ ap (λ x. test_bit x (7 - k % 8)) (four_of all at a b c d (k / 8) (omega only (small)) is_a is_b is_c is_d)
+    ∙ ap (λ n. test_bit (get_or all n 0) (7 - k % 8)) (let e : at + k / 8 ≡ (32 * j + k) / 8 = omega only (is_at) in e)
+    ∙ ap (λ n. test_bit (get_or all ((32 * j + k) / 8) 0) (7 - n)) (let e : k % 8 ≡ (32 * j + k) % 8 = omega in e)
+
+pub words-of_bytes-loop-i-preserved : needs.words-of_bytes-loop-i-preserved-goal
+words-of_bytes-loop-i-preserved known =
+    let it = known.loop-i in
+    let all = known.args.bytes.now in
+    let at = known.at.result in
+    let len = known.len.ensures.value in
+    let (low, size, so_far) = it.invariant in
+    let after = known.i.is in
+    let word : (k : ℕ) → k < 32 → test_bit known.if-len-ge4.word k ≡ bytes.bit all (32 * it.i + k) =
+            elim known.if-len-ge4.branch [
+              | inl way ↦
+                  let more = way.if-len-ge4.is in
+                  word_step all at it.i known.if-len-ge4.word way.element-bytes.value way.element-bytes-2.value
+                    way.element-bytes-3.value way.element-bytes-4.value known.at.is
+                    (sym (got {words = all} (omega only (more, len)) way.element-bytes.is))
+                    (sym (got {words = all} (omega only (more, len)) way.element-bytes-2.is))
+                    (sym (got {words = all} (omega only (more, len)) way.element-bytes-3.is))
+                    (sym (got {words = all} (omega only (more, len)) way.element-bytes-4.is))
+                    λ k small. ap (λ w. test_bit w k) way.word-is ∙ way.word_of-word.ensures.value k small
+              | inr way ↦
+                  word_step all at it.i known.if-len-ge4.word way.byte_or_zero.result way.byte_or_zero-else-len-ge4.result
+                    way.byte_or_zero-else-len-ge4-2.result way.byte_or_zero-else-len-ge4-3.result known.at.is
+                    way.byte_or_zero.ensures.value way.byte_or_zero-else-len-ge4.ensures.value
+                    way.byte_or_zero-else-len-ge4-2.ensures.value way.byte_or_zero-else-len-ge4-3.ensures.value
+                    λ k small. ap (λ w. test_bit w k) way.word-is ∙ way.word_of-word-else-len-ge4.ensures.value k small
+            ] in
+    let step = push_step size so_far known.push.ensures.value after word in
+    (omega only (after, known.loop-i-test.is), step.0, step.1)
+
+pub words-of_bytes-returns-clause-bits : needs.words-of_bytes-returns-clause-bits-goal
+words-of_bytes-returns-clause-bits known i =
+    let all = known.args.bytes.now in
+    let (low, size, so_far) = known.loop-i.invariant in
+    let cases : (i < 32 * known.loop-i.i) ⊎ (32 * known.loop-i.i ≤ i) = omega in
+    elim cases [
+      | inl below ↦ so_far i below
+      | inr past ↦
+          bit_beyond known.loop-i.words i (omega only (past, size))
+          ∙ sym
+              (ap (λ x. test_bit x (7 - i % 8))
+                  (get_or-eq_default all 0 (omega only (past, known.loop-i-test.is, known.requires)))
+                ∙ zero-test_bit (7 - i % 8))
+    ]
+
+-- ---- One byte
+
+pub words-byte_at-returns : needs.words-byte_at-returns-goal
+words-byte_at-returns known k small =
+    let words = known.args.words.now in
+    let at = known.args.at in
+    let v = known.element-words.value in
+    let s = at % 4 * 8 in
+    let here : at / 4 < length words = omega only (known.requires) in
+    let yes : ltb (7 - k) 8 ≡ true = grind in
+    turned_around {width = 8} known.reverse_bits.ensures.value k small
+    ∙ test_bit-bit_and (v / 2 ^ s) 255 (7 - k)
+    ∙ ap (λ c. test_bit (v / 2 ^ s) (7 - k) && c) (test_bit-two-pow-sub-one 8 (7 - k) ∙ yes)
+    ∙ always (test_bit (v / 2 ^ s) (7 - k))
+    ∙ test_bit-div-two-pow s v (7 - k)
+    ∙ word_bit known.element-words.is here (s + (7 - k)) omega
+    ∙ ap (bit words) (let e : 32 * (at / 4) + (s + (7 - k)) ≡ 8 * at + (7 - k) = omega in e)
+  where
+    always : (b : Bool) → (b && true) ≡ b
+    always true = refl
+    always false = refl
+
+one_more : {A : Type 0} (n : ℕ) (f : ℕ → A) → table n f ++ [ f n ] ≡ table (suc n) f
+one_more zero _ = refl
+one_more (suc n) f = ap (λ rest. f 0 ∷ rest) (one_more n λ i. f (suc i))
+
+pub words-to_bytes-loop-i-preserved : needs.words-to_bytes-loop-i-preserved-goal
+words-to_bytes-loop-i-preserved known =
+    let it = known.loop-i in
+    let words = known.args.words.now in
+    let f : ℕ → ℕ = λ j. packed (λ k. bit words (8 * j + (7 - k))) 8 in
+    let after = known.i.is in
+    let byte : known.byte_at.result ≡ f it.i =
+            sym (packed_is (λ k. bit words (8 * it.i + (7 - k))) known.byte_at.result 8
+                (λ k small. sym (known.byte_at.ensures.value k small))
+              ∙ mod-eq_of_lt known.byte_at.range) in
+    (omega only (after, known.loop-i-test.is),
+      known.push.ensures.value
+      ∙ ap (λ front. front ++ [ known.byte_at.result ]) it.invariant.1
+      ∙ ap (λ b. table it.i f ++ [ b ]) byte
+      ∙ one_more it.i f
+      ∙ ap (λ n. table n f) (let e : suc it.i ≡ known.i.result = omega only (after) in e))

@@ -1,0 +1,361 @@
+-- Copyright 2026 The bitvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers for the methods of `BitSlice`.
+from RattleGenerated.Prelude use ThisTarget
+mod Slices ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bitvec.crate.needs use
+    slice-impl-BitVec-as_bitslice-invariant_of-result-goal, slice-impl-BitVec-as_bitslice-returns-goal,
+    slice-impl-BitSlice-a-T-O-len-returns-goal, slice-impl-BitSlice-a-T-O-is_empty-returns-goal,
+    slice-impl-BitSlice-a-T-O-bit-overflow_add-at-goal, slice-impl-BitSlice-a-T-O-bit-in_bounds-self-words-goal,
+    slice-impl-BitSlice-a-T-O-bit-returns-goal, slice-impl-BitSlice-a-T-O-get-bit-requires-goal,
+    slice-impl-BitSlice-a-T-O-get-returns-goal, slice-impl-BitSlice-a-T-O-last-returns-goal
+from Rattle.bitvec.crate.needs use
+    slice-impl-BitSlice-a-T-O-slice-assert!abort-else-from-to-allowed-goal, slice-impl-BitSlice-a-T-O-slice-returns-goal,
+    slice-impl-BitSlice-a-T-O-slice-returns-clause-inside-goal,
+    slice-impl-BitSlice-a-T-O-split_at-assert!abort-else-mid-len-allowed-goal, slice-impl-BitSlice-a-T-O-split_at-returns-goal,
+    slice-impl-BitSlice-a-T-O-split_at-returns-clause-inside-goal,
+    slice-impl-BitSlice-a-T-O-count_ones-loop-i-init-goal, slice-impl-BitSlice-a-T-O-count_ones-loop-i-preserved-goal,
+    slice-impl-BitSlice-a-T-O-eq-returns-then-len-len-goal, slice-impl-BitSlice-a-T-O-eq-loop-i-init-goal,
+    slice-impl-BitSlice-a-T-O-eq-returns-then-bit-bit-goal, slice-impl-BitSlice-a-T-O-eq-returns-goal,
+    slice-impl-BitSlice-a-T-O-to_bitvec-loop-i-init-goal, slice-impl-BitSlice-a-T-O-to_bitvec-loop-i-preserved-goal,
+    slice-impl-BitSlice-a-T-O-to_bitvec-returns-goal
+from Rattle.bitvec.crate.needs use
+    slice-impl-BitSlice-a-T-O-indices-loop-i-init-goal, slice-impl-BitSlice-a-T-O-load-loop-k-init-goal,
+    slice-impl-BitSlice-a-T-O-load-overflow_add-acc-goal, slice-impl-BitSlice-a-T-O-load-overflow_mul-power-goal,
+    slice-impl-BitSlice-a-T-O-load-cast-result-goal,
+    slice-impl-BitSlice-a-T-O-load_le-assert!abort-else-len-allowed-goal, slice-impl-BitSlice-a-T-O-load_le-load-requires-goal,
+    slice-impl-BitSlice-a-T-O-load_le-returns-clause-fits-goal,
+    slice-impl-BitSlice-a-T-O-load_be-assert!abort-else-len-allowed-goal, slice-impl-BitSlice-a-T-O-load_be-load-requires-goal,
+    slice-impl-BitSlice-a-T-O-load_be-returns-clause-fits-goal
+from Rattle.bitvec.crate.proofs.Views use packed_below
+from native.Bits use two-pow-le-two-pow
+from Rattle.bitvec.crate.proofs.Views use
+    drop_step, len_of, not_equal, read_bit, take_step, view_drop, view_has, view_length, view_slice, view_take,
+    view_whole, word_bit, words_length, reader_bit, view_at
+from Rattle.bit_vec.specs use equal, has, ones
+from Rattle.bit_vec.specs.Lemmas.Bits use same_list
+from Rattle.bit_vec.specs.Lemmas.Order use equal_itself
+from Rattle.bit_vec.specs.Words use bit, words_of
+from Rattle.bitvec.specs use field, view
+from RattleGenerated.Prelude use inl, inr, None, Some
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.bitvec.specs use reader
+from Rattle.bit_vec.contracts use BitVec-read-Hidden
+from native.Nat use div-lt_iff_lt-mul, mod-add-mod, mod-le
+from native.Bits use test_bit
+
+-- Two equal parts make an equal pair.
+both : {A B : Type 0} {a c : A} {b d : B} → a ≡ c → b ≡ d → ◌≡◌ {A = A × B} (a, b) (c, d)
+both {a = a} {d = d} p q = ap (λ y. (a, y)) q ∙ ap (λ x. (x, d)) p
+
+pub slice-impl-BitVec-as_bitslice-invariant_of-result {𝓁} : slice-impl-BitVec-as_bitslice-invariant_of-result-goal {𝓁}
+slice-impl-BitVec-as_bitslice-invariant_of-result known =
+    let bits = known.fields_of-self.bits in
+    let wl : length known.storage.result.now ≡ (length bits + 31) / 32 =
+        ap length known.storage.ensures.value ∙ words_length bits in
+    record {
+      inside = omega only (wl, known.len.ensures.value);
+      fits = omega only (known.len.range, known.wide_words.address_space);
+    }
+
+pub slice-impl-BitVec-as_bitslice-returns {𝓁} : slice-impl-BitVec-as_bitslice-returns-goal {𝓁}
+slice-impl-BitVec-as_bitslice-returns known =
+    let bits = known.fields_of-self.bits in
+    ap (λ l. (l, 0))
+      ( ap (λ w. view (reader 32 (λ x p. test_bit x p) (λ _ i. i) w) 0 known.len.result) known.storage.ensures.value
+      ∙ ap (view (reader 32 (λ x p. test_bit x p) (λ _ i. i) (words_of bits)) 0) known.len.ensures.value
+      ∙ ap (λ g. view g 0 (length bits)) (fun_ext (reader_bit (words_of bits)))
+      ∙ view_whole bits
+      ∙ sym known.fields_of-self.is )
+
+pub slice-impl-BitSlice-a-T-O-len-returns {𝓁} : slice-impl-BitSlice-a-T-O-len-returns-goal {𝓁}
+slice-impl-BitSlice-a-T-O-len-returns generics known =
+    let f = known.fields_of-self in sym (len_of _ f.start f.len (ap (λ x. x.0) f.is))
+
+pub slice-impl-BitSlice-a-T-O-is_empty-returns {𝓁} : slice-impl-BitSlice-a-T-O-is_empty-returns-goal {𝓁}
+slice-impl-BitSlice-a-T-O-is_empty-returns generics known =
+    let f = known.fields_of-self in ap (λ x. eqb x 0) (sym (len_of _ f.start f.len (ap (λ x. x.0) f.is)))
+
+pub slice-impl-BitSlice-a-T-O-bit-overflow_add-at {𝓁} : slice-impl-BitSlice-a-T-O-bit-overflow_add-at-goal {𝓁}
+slice-impl-BitSlice-a-T-O-bit-overflow_add-at generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    omega only (n, known.requires, known.invariant_of-self.fits, known.wide_words.address_space)
+
+pub slice-impl-BitSlice-a-T-O-bit-in_bounds-self-words {𝓁} : slice-impl-BitSlice-a-T-O-bit-in_bounds-self-words-goal {𝓁}
+slice-impl-BitSlice-a-T-O-bit-in_bounds-self-words generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    let wd = known.width-width.ensures.value in
+    let pos : 0 < known.width-width.result = omega only (wd, generics.T-BitStore.wide.0) in
+    let below : known.at.result < length f.words.now * known.width-width.result =
+        grind only (n, known.requires, known.invariant_of-self.inside, known.at.is, wd) in
+    (div-lt_iff_lt-mul pos).1 below
+
+pub slice-impl-BitSlice-a-T-O-bit-returns {𝓁} : slice-impl-BitSlice-a-T-O-bit-returns-goal {𝓁}
+slice-impl-BitSlice-a-T-O-bit-returns generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    let i = known.args.index in
+    let wd = known.width-width.ensures.value in
+    let x = known.element-self-words.value in
+    let got = ap (λ v. get_elem? f.words.now ((f.start + i) / v)) (sym wd)
+        ∙ ap (λ k. get_elem? f.words.now (k / known.width-width.result)) (sym known.at.is) ∙ known.element-self-words.is in
+    known.digit.ensures.value
+    ∙ ap (λ q. generics.T-BitStore.digit_of x q) known.at-2.ensures.value
+    ∙ ap (λ v. generics.T-BitStore.digit_of x (generics.O-BitOrder.place v (known.at.result % v))) wd
+    ∙ ap (λ k. generics.T-BitStore.digit_of x (generics.O-BitOrder.place generics.T-BitStore.width (k % generics.T-BitStore.width))) known.at.is
+    ∙ sym (view_at {w = generics.T-BitStore.width} {d = generics.T-BitStore.digit_of} {p = generics.O-BitOrder.place} (ap (λ x. x.0) f.is) i (omega only (n, known.requires)) x got)
+
+pub slice-impl-BitSlice-a-T-O-get-bit-requires {𝓁} : slice-impl-BitSlice-a-T-O-get-bit-requires-goal {𝓁}
+slice-impl-BitSlice-a-T-O-get-bit-requires generics known =
+    let f = known.fields_of-self in
+    omega only (len_of _ f.start f.len (ap (λ x. x.0) f.is), known.if-index-len.is)
+
+pub slice-impl-BitSlice-a-T-O-get-returns {𝓁} : slice-impl-BitSlice-a-T-O-get-returns-goal {𝓁}
+slice-impl-BitSlice-a-T-O-get-returns generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    elim known.if-index-len.branch [
+      | inl way ↦
+          way.value-is ∙ ap Some way.bit.ensures.value
+          ∙ sym (get_elem?-eq-get_or known.args.self.now.0 false (omega only (n, way.if-index-len.is)))
+      | inr way ↦
+          way.value-is ∙ sym (get_elem?-eq-none known.args.self.now.0 (omega only (n, way.if-index-len.is)))
+    ]
+
+pub slice-impl-BitSlice-a-T-O-last-returns {𝓁} : slice-impl-BitSlice-a-T-O-last-returns-goal {𝓁}
+slice-impl-BitSlice-a-T-O-last-returns generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    elim known.if-len-eq0.branch [
+      | inl way ↦
+          way.value-is ∙ sym (get_elem?-eq-none known.args.self.now.0 (omega only (n, way.if-len-eq0.is)))
+      | inr way ↦
+          way.value-is ∙ way.get.ensures.value
+          ∙ ap (λ k. get_elem? known.args.self.now.0 (k - 1)) (sym n)
+    ]
+
+pub slice-impl-BitSlice-a-T-O-slice-assert!abort-else-from-to-allowed {𝓁} : slice-impl-BitSlice-a-T-O-slice-assert!abort-else-from-to-allowed-goal {𝓁}
+slice-impl-BitSlice-a-T-O-slice-assert!abort-else-from-to-allowed generics known _ =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    elim known.assert!not-then-from-to.branch [
+      | inl way ↦ inl way.assert!if-from-to.is
+      | inr way ↦ inr (omega only (n, way.assert!if-to-len-then-from-to.is))
+    ]
+
+pub slice-impl-BitSlice-a-T-O-slice-returns {𝓁} : slice-impl-BitSlice-a-T-O-slice-returns-goal {𝓁}
+slice-impl-BitSlice-a-T-O-slice-returns generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    let ok : (known.args.from ≤ known.args.to) × (known.args.to ≤ f.len) = grind (n, known.assert!if-from-to.is, known.assert!if-to-len-then-from-to.is) in
+    let W = generics.T-BitStore.width in
+    both
+      (sym (ap (λ s. take (known.args.to - known.args.from) (drop known.args.from s)) (ap (λ x. x.0) f.is)
+        ∙ view_slice _ f.start f.len known.args.from known.args.to ok.0 ok.1))
+      (sym (ap (λ h. (h + known.args.from) % W) (ap (λ x. x.1) f.is) ∙ mod-add-mod f.start W known.args.from))
+
+pub slice-impl-BitSlice-a-T-O-slice-returns-clause-inside {𝓁} : slice-impl-BitSlice-a-T-O-slice-returns-clause-inside-goal {𝓁}
+slice-impl-BitSlice-a-T-O-slice-returns-clause-inside generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    grind (n, known.assert!if-from-to.is, known.assert!if-to-len-then-from-to.is)
+
+pub slice-impl-BitSlice-a-T-O-split_at-assert!abort-else-mid-len-allowed {𝓁} : slice-impl-BitSlice-a-T-O-split_at-assert!abort-else-mid-len-allowed-goal {𝓁}
+slice-impl-BitSlice-a-T-O-split_at-assert!abort-else-mid-len-allowed generics known _ =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    grind (n, known.assert!if-mid-len.is)
+
+pub slice-impl-BitSlice-a-T-O-split_at-returns {𝓁} : slice-impl-BitSlice-a-T-O-split_at-returns-goal {𝓁}
+slice-impl-BitSlice-a-T-O-split_at-returns generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    let ok : known.args.mid ≤ f.len = grind (n, known.assert!if-mid-len.is) in
+    let W = generics.T-BitStore.width in
+    ( both (sym (ap (take known.args.mid) (ap (λ x. x.0) f.is) ∙ view_take _ f.start f.len known.args.mid ok))
+        (sym (ap (λ x. x.1) f.is))
+    , both (sym (ap (drop known.args.mid) (ap (λ x. x.0) f.is) ∙ view_drop _ f.start f.len known.args.mid ok))
+        (sym (ap (λ h. (h + known.args.mid) % W) (ap (λ x. x.1) f.is) ∙ mod-add-mod f.start W known.args.mid)) )
+
+pub slice-impl-BitSlice-a-T-O-split_at-returns-clause-inside {𝓁} : slice-impl-BitSlice-a-T-O-split_at-returns-clause-inside-goal {𝓁}
+slice-impl-BitSlice-a-T-O-split_at-returns-clause-inside generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    grind (n, known.assert!if-mid-len.is)
+
+pub slice-impl-BitSlice-a-T-O-count_ones-loop-i-init {𝓁} : slice-impl-BitSlice-a-T-O-count_ones-loop-i-init-goal {𝓁}
+slice-impl-BitSlice-a-T-O-count_ones-loop-i-init generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    (omega, sym n, omega, omega)
+
+pub slice-impl-BitSlice-a-T-O-count_ones-loop-i-preserved {𝓁} : slice-impl-BitSlice-a-T-O-count_ones-loop-i-preserved-goal {𝓁}
+slice-impl-BitSlice-a-T-O-count_ones-loop-i-preserved generics known =
+    let inv = known.loop-i.invariant in
+    let l = known.args.self.now.0 in
+    let i = known.loop-i.i in
+    let lt : i < length l = omega only (inv.1, known.loop-i-test.is) in
+    let step : ones (drop i l) ≡ cond (has l i) 1 0 + ones (drop (suc i) l) = ap ones (drop_step l i lt) in
+    let next : known.i.result ≡ suc i = omega only (known.i.is) in
+    let rest : ones (drop known.i.result l) ≡ ones (drop (suc i) l) = ap (λ k. ones (drop k l)) next in
+    elim known.if-bit.branch [
+      | inl way ↦
+          let one : has l i ≡ true = sym known.bit.ensures.value ∙ way.if-bit.is in
+          ( omega only (next, lt), inv.1
+          , grind only (inv.2, step, rest, one, way.count-is, way.count.is)
+          , omega only (inv.3, way.count-is, way.count.is, next) )
+      | inr way ↦
+          let zero : has l i ≡ false = sym known.bit.ensures.value ∙ way.if-bit.is in
+          ( omega only (next, lt), inv.1
+          , grind only (inv.2, step, rest, zero, way.count-is)
+          , omega only (inv.3, way.count-is, next) )
+    ]
+
+pub slice-impl-BitSlice-a-T-O-eq-returns-then-len-len {𝓁} : slice-impl-BitSlice-a-T-O-eq-returns-then-len-len-goal {𝓁}
+slice-impl-BitSlice-a-T-O-eq-returns-then-len-len generics known =
+    let f = known.fields_of-self in
+    let g = known.fields_of-other in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    let m = len_of _ g.start g.len (ap (λ x. x.0) g.is) in
+    sym (not_equal known.args.self.now.0 known.args.other.now.0
+      (λ same. known.if-len-len.is (sym n ∙ ap length same ∙ m)))
+
+pub slice-impl-BitSlice-a-T-O-eq-loop-i-init {𝓁} : slice-impl-BitSlice-a-T-O-eq-loop-i-init-goal {𝓁}
+slice-impl-BitSlice-a-T-O-eq-loop-i-init generics known =
+    let f = known.fields_of-self in
+    let g = known.fields_of-other in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    let m = len_of _ g.start g.len (ap (λ x. x.0) g.is) in
+    (omega, sym n, n ∙ known.if-len-len.is ∙ sym m, λ k never. absurd (omega only (never)))
+
+pub slice-impl-BitSlice-a-T-O-eq-returns-then-bit-bit {𝓁} : slice-impl-BitSlice-a-T-O-eq-returns-then-bit-bit-goal {𝓁}
+slice-impl-BitSlice-a-T-O-eq-returns-then-bit-bit generics known =
+    let i = known.loop-i.i in
+    let differ : has known.args.self.now.0 i ≡ has known.args.other.now.0 i → ⊥ =
+        λ e. absurd (grind only (e, known.bit.ensures.value, known.bit-2.ensures.value, known.if-bit-bit.is)) in
+    sym (not_equal known.args.self.now.0 known.args.other.now.0
+      (λ same. differ (ap (λ s. has s i) same)))
+
+pub slice-impl-BitSlice-a-T-O-eq-returns {𝓁} : slice-impl-BitSlice-a-T-O-eq-returns-goal {𝓁}
+slice-impl-BitSlice-a-T-O-eq-returns generics known =
+    let inv = known.loop-i.invariant in
+    let same = same_list known.args.self.now.0 known.args.other.now.0 inv.2
+        (λ k below. inv.3 k (omega only (below, inv.1, known.loop-i-test.is))) in
+    sym (subst (λ ys. equal known.args.self.now.0 ys ≡ true) same (equal_itself known.args.self.now.0))
+
+pub slice-impl-BitSlice-a-T-O-to_bitvec-loop-i-init {𝓁} : ⦃the-BitVec-read : BitVec-read-Hidden {𝓁}⦄ → slice-impl-BitSlice-a-T-O-to_bitvec-loop-i-init-goal {𝓁}
+slice-impl-BitSlice-a-T-O-to_bitvec-loop-i-init generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    (omega, sym n, known.with_capacity-out.ensures.value)
+
+pub slice-impl-BitSlice-a-T-O-to_bitvec-loop-i-preserved {𝓁} : ⦃the-BitVec-read : BitVec-read-Hidden {𝓁}⦄ → slice-impl-BitSlice-a-T-O-to_bitvec-loop-i-preserved-goal {𝓁}
+slice-impl-BitSlice-a-T-O-to_bitvec-loop-i-preserved generics known =
+    let inv = known.loop-i.invariant in
+    let l = known.args.self.now.0 in
+    let i = known.loop-i.i in
+    let lt : i < length l = omega only (inv.1, known.loop-i-test.is) in
+    let next : known.i.result ≡ suc i = omega only (known.i.is) in
+    ( omega only (next, lt), inv.1
+    , known.push.ensures.value ∙ ap (λ o. o ++ [ known.bit.result ]) inv.2
+      ∙ ap (λ b. take i l ++ [ b ]) known.bit.ensures.value
+      ∙ sym (take_step l i lt) ∙ ap (λ k. take k l) (sym next) )
+
+pub slice-impl-BitSlice-a-T-O-to_bitvec-returns {𝓁} : ⦃the-BitVec-read : BitVec-read-Hidden {𝓁}⦄ → slice-impl-BitSlice-a-T-O-to_bitvec-returns-goal {𝓁}
+slice-impl-BitSlice-a-T-O-to_bitvec-returns generics known =
+    let inv = known.loop-i.invariant in
+    let l = known.args.self.now.0 in
+    let all : known.loop-i.i ≡ length l = omega only (inv.0, inv.1, known.loop-i-test.is) in
+    inv.2 ∙ ap (λ k. take k l) all ∙ take_all l
+  where
+    take_all : (xs : List Bool) → take (length xs) xs ≡ xs
+    take_all [] = refl
+    take_all (x ∷ xs) = ap (λ r. x ∷ r) (take_all xs)
+
+pub slice-impl-BitSlice-a-T-O-indices-loop-i-init {𝓁} : slice-impl-BitSlice-a-T-O-indices-loop-i-init-goal {𝓁}
+slice-impl-BitSlice-a-T-O-indices-loop-i-init generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    (omega, sym n, known.new-out.ensures.value, grind (known.new-out.ensures.value))
+
+pub slice-impl-BitSlice-a-T-O-load-loop-k-init {𝓁} : slice-impl-BitSlice-a-T-O-load-loop-k-init-goal {𝓁}
+slice-impl-BitSlice-a-T-O-load-loop-k-init generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    let wd : known.width-width.result ≡ generics.T-BitStore.width = known.width-width.ensures.value in
+    let hd : known.head.result ≡ f.start % generics.T-BitStore.width = known.head.is ∙ ap (λ v. f.start % v) wd in
+    ( omega, sym n, refl, refl, known.requires, wd, hd ∙ sym (ap (λ x. x.1) f.is), known.msb_first-msb.ensures.value
+    , rw hd (mod-le f.start generics.T-BitStore.width) )
+
+pub slice-impl-BitSlice-a-T-O-load-overflow_add-acc {𝓁} : slice-impl-BitSlice-a-T-O-load-overflow_add-acc-goal {𝓁}
+slice-impl-BitSlice-a-T-O-load-overflow_add-acc generics known =
+    let inv = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let below = packed_below (field generics.O-BitOrder.msb_first known.args.be generics.T-BitStore.width known.args.self.now.1 known.args.self.now.0) k in
+    let small : 2 ^ k ≤ 2 ^ 64 = two-pow-le-two-pow k 64 (omega only (inv.0, inv.4)) in
+    omega only (inv.2, inv.3, below, small)
+
+pub slice-impl-BitSlice-a-T-O-load-overflow_mul-power {𝓁} : slice-impl-BitSlice-a-T-O-load-overflow_mul-power-goal {𝓁}
+slice-impl-BitSlice-a-T-O-load-overflow_mul-power generics known =
+    let inv = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let small : 2 ^ k ≤ 2 ^ 64 = two-pow-le-two-pow k 64 (omega only (inv.0, inv.4)) in
+    omega only (inv.3, small)
+
+pub slice-impl-BitSlice-a-T-O-load-cast-result {𝓁} : slice-impl-BitSlice-a-T-O-load-cast-result-goal {𝓁}
+slice-impl-BitSlice-a-T-O-load-cast-result generics known =
+    let inv = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let below = packed_below (field generics.O-BitOrder.msb_first known.args.be generics.T-BitStore.width known.args.self.now.1 known.args.self.now.0) k in
+    let small : 2 ^ k ≤ 2 ^ 64 = two-pow-le-two-pow k 64 (omega only (inv.0, inv.4)) in
+    omega only (inv.2, below, small)
+
+
+pub slice-impl-BitSlice-a-T-O-load_le-assert!abort-else-len-allowed {𝓁} : slice-impl-BitSlice-a-T-O-load_le-assert!abort-else-len-allowed-goal {𝓁}
+slice-impl-BitSlice-a-T-O-load_le-assert!abort-else-len-allowed generics known _ =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    inl (elim known.assert!not-then-len.branch [
+      | inl way ↦ inl (omega only (n, way.assert!if-len.is))
+      | inr way ↦ inr (omega only (n, way.assert!if-len-le64-then-len.is))
+    ])
+
+pub slice-impl-BitSlice-a-T-O-load_le-load-requires {𝓁} : slice-impl-BitSlice-a-T-O-load_le-load-requires-goal {𝓁}
+slice-impl-BitSlice-a-T-O-load_le-load-requires generics known =
+    let f = known.fields_of-self in
+    omega only (len_of _ f.start f.len (ap (λ x. x.0) f.is), known.assert!if-len-le64-then-len.is)
+
+pub slice-impl-BitSlice-a-T-O-load_le-returns-clause-fits {𝓁} : slice-impl-BitSlice-a-T-O-load_le-returns-clause-fits-goal {𝓁}
+slice-impl-BitSlice-a-T-O-load_le-returns-clause-fits generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    (omega only (n, known.assert!if-len.is), omega only (n, known.assert!if-len-le64-then-len.is))
+
+pub slice-impl-BitSlice-a-T-O-load_be-assert!abort-else-len-allowed {𝓁} : slice-impl-BitSlice-a-T-O-load_be-assert!abort-else-len-allowed-goal {𝓁}
+slice-impl-BitSlice-a-T-O-load_be-assert!abort-else-len-allowed generics known _ =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    inl (elim known.assert!not-then-len.branch [
+      | inl way ↦ inl (omega only (n, way.assert!if-len.is))
+      | inr way ↦ inr (omega only (n, way.assert!if-len-le64-then-len.is))
+    ])
+
+pub slice-impl-BitSlice-a-T-O-load_be-load-requires {𝓁} : slice-impl-BitSlice-a-T-O-load_be-load-requires-goal {𝓁}
+slice-impl-BitSlice-a-T-O-load_be-load-requires generics known =
+    let f = known.fields_of-self in
+    omega only (len_of _ f.start f.len (ap (λ x. x.0) f.is), known.assert!if-len-le64-then-len.is)
+
+pub slice-impl-BitSlice-a-T-O-load_be-returns-clause-fits {𝓁} : slice-impl-BitSlice-a-T-O-load_be-returns-clause-fits-goal {𝓁}
+slice-impl-BitSlice-a-T-O-load_be-returns-clause-fits generics known =
+    let f = known.fields_of-self in
+    let n = len_of _ f.start f.len (ap (λ x. x.0) f.is) in
+    (omega only (n, known.assert!if-len.is), omega only (n, known.assert!if-len-le64-then-len.is))

@@ -1,0 +1,98 @@
+-- Copyright 2026 The bitvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The search for the first bit that is `bit` passes over a whole word at once when the word has no such bit.
+from RattleGenerated.Prelude use ThisTarget
+mod Search ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bitvec.crate.needs use
+    impl-BitVec-5-first-in_bounds-words-goal, impl-BitVec-5-first-loop-i-preserved-goal
+from Rattle.bitvec.crate.proofs.Views use word_bit, words_length
+from Rattle.bit_vec.specs use has
+from Rattle.bit_vec.specs.Lemmas.Order use words_have
+from Rattle.bit_vec.specs.Words use bit, words_of
+from Rattle.bitvec.specs use first_in, matches
+from RattleGenerated.Prelude use inl, inr
+from native.Bits use test_bit, test_bit-two-pow-sub-one, zero-test_bit
+from native.Bool use ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, not, true
+from std.List use List
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A bit that isn't `bit` moves the search on by one.
+pub first_step : (b : Bool) (l : List Bool) (i m : ℕ) → matches (has l i) b ≡ false
+    → first_in b l i (suc m) ≡ first_in b l (suc i) m
+first_step b l i m miss = ap (λ c. cond c (some i) (first_in b l (suc i) m)) miss
+
+-- `m` bits that aren't `bit` move it on by `m`.
+pub first_skip : (b : Bool) (l : List Bool) (i m r : ℕ) → ((k : ℕ) → k < m → matches (has l (i + k)) b ≡ false)
+    → first_in b l i (m + r) ≡ first_in b l (i + m) r
+first_skip b l i zero r _ = ap (first_in b l i) {x = 0 + r} {y = r} omega ∙ ap (λ s. first_in b l s r) {x = i} {y = i + 0} omega
+first_skip b l i (suc m) r clear =
+    let here : matches (has l i) b ≡ false = ap (λ s. matches (has l s) b) {x = i} {y = i + 0} omega ∙ clear 0 omega in
+    ap (first_in b l i) {x = suc m + r} {y = suc (m + r)} omega
+    ∙ first_step b l i (m + r) here
+    ∙ first_skip b l (suc i) m r
+        (λ k below. ap (λ s. matches (has l s) b) {x = suc i + k} {y = i + suc k} omega ∙ clear (suc k) omega)
+    ∙ ap (λ s. first_in b l s r) {x = suc i + m} {y = i + suc m} omega
+
+-- A word equal to the skip value has no bit that is `bit`.
+pub word_none : (b : Bool) (l : List Bool) (j w : ℕ) → get_elem? (words_of l) j ≡ some w → j < length (words_of l)
+    → w ≡ cond b 0 4294967295 → (k : ℕ) → k < 32 → matches (has l (32 * j + k)) b ≡ false
+word_none b l j w at here skip k small =
+    let read : has l (32 * j + k) ≡ test_bit w k = sym (words_have l (32 * j + k)) ∙ sym (word_bit at here k small) in
+    ap (λ x. matches x b) read ∙ by_bit b w skip
+  where
+    by_bit : (c : Bool) (v : ℕ) → v ≡ cond c 0 4294967295 → matches (test_bit v k) c ≡ false
+    by_bit true v e = ap (λ x. test_bit x k) e ∙ zero-test_bit k
+    by_bit false v e =
+        ap (λ x. not (test_bit x k)) (e ∙ (let m : ◌≡◌ {A = ℕ} 4294967295 (2 ^ 32 - 1) = refl in m))
+        ∙ ap not (test_bit-two-pow-sub-one 32 k ∙ (let t : ltb k 32 ≡ true = grind only (small) in t))
+
+pub impl-BitVec-5-first-in_bounds-words {𝓁} : impl-BitVec-5-first-in_bounds-words-goal {𝓁}
+impl-BitVec-5-first-in_bounds-words known =
+    let wl : length known.storage-words.result.now ≡ (length known.fields_of-self.bits + 31) / 32 =
+        ap length known.storage-words.ensures.value ∙ words_length known.fields_of-self.bits in
+    omega only (wl, known.if-len-ge32.is, known.len-len.ensures.value)
+
+pub impl-BitVec-5-first-loop-i-preserved {𝓁} : impl-BitVec-5-first-loop-i-preserved-goal {𝓁}
+impl-BitVec-5-first-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let l = known.args.self.now in
+    let b = known.args.bit in
+    let i = known.loop-i.i in
+    let len = known.len-len.result in
+    elim known.after-if-i-eq0.branch [
+      | inl way ↦
+          let j = i / 32 in
+          let at : i ≡ 32 * j + 0 = omega only (way.if-i-eq0.is) in
+          let words_is : known.storage-words.result.now ≡ words_of l = inv.3 in
+          let wl : length (words_of l) ≡ (length l + 31) / 32 = words_length l in
+          let here : j < length (words_of l) = omega only (wl, way.if-len-ge32.is, inv.1) in
+          let got : get_elem? (words_of l) j ≡ some way.element-words.value =
+              ap (λ ws. get_elem? ws j) (sym words_is) ∙ way.element-words.is in
+          let clear = word_none b l j way.element-words.value got here (way.if-words-skip.is ∙ inv.4) in
+          let skip = first_skip b l i 32 (len - i - 32)
+              (λ k below. ap (λ s. matches (has l s) b) {x = i + k} {y = 32 * j + k} omega ∙ clear k below) in
+          let next : known.after-if-i-eq0.i ≡ i + 32 = way.i-is ∙ way.i.is in
+          ( omega only (next, way.if-len-ge32.is), inv.1
+          , inv.2 ∙ ap (first_in b l i) {x = len - i} {y = 32 + (len - i - 32)} (omega only (way.if-len-ge32.is))
+            ∙ skip ∙ ap (λ s. first_in b l s (len - i - 32)) (sym next)
+            ∙ ap (first_in b l known.after-if-i-eq0.i) (omega only (next))
+          , inv.3, inv.4 )
+      | inr way ↦
+          let miss : matches (has l i) b ≡ false = elim way.if-bit-else-i-eq0.branch [
+            | inl w ↦ grind only (w.if-bit-else-i-eq0.is, w.value-is, way.if-b.is, way.bit-b.ensures.value)
+            | inr w ↦ grind only (w.if-bit-else-i-eq0.is, w.value-is, way.if-b.is, way.bit-b.ensures.value)
+          ] in
+          let next : known.after-if-i-eq0.i ≡ suc i = way.i-is ∙ way.i.is ∙ omega in
+          ( omega only (next, known.loop-i-test.is), inv.1
+          , inv.2 ∙ ap (first_in b l i) {x = len - i} {y = suc (len - i - 1)} (omega only (known.loop-i-test.is))
+            ∙ first_step b l i (len - i - 1) miss
+            ∙ ap (λ s. first_in b l s (len - i - 1)) (sym next)
+            ∙ ap (first_in b l known.after-if-i-eq0.i) (omega only (next))
+          , inv.3, inv.4 )
+    ]

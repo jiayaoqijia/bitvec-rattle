@@ -1,0 +1,22 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How `from_bytes` and `to_bytes` read bytes: the first of each eight bits is the highest bit of its byte.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.bit_vec.specs.Words use packed, table
+from native.Bits use test_bit
+from native.List use get_or, length
+from std.Bool use Bool, false
+from std.List use List
+
+-- The bit at `i` of all bytes.
+abbrev pub bit : List ℕ → ℕ → Bool
+bit bytes i = test_bit (get_or bytes (i / 8) 0) (7 - i % 8)
+
+unfoldable pub to_bits : (bytes : List ℕ) → List Bool
+to_bits bytes = table (8 * length bytes) (bit bytes)
+
+-- As many bytes as it takes, with zeros after the last bit.
+unfoldable pub of_bits : List Bool → List ℕ
+of_bits bits = table ((length bits + 7) / 8) λ j. packed (λ k. get_or bits (8 * j + (7 - k)) false) 8

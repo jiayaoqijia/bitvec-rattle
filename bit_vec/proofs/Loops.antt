@@ -1,0 +1,995 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the loops over words. Each turn does 32 bits, and `write_step` or `push_step` says that so many more
+-- bits are done.
+from RattleGenerated.Prelude use ThisTarget
+mod Loops {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use count_ones
+use Rattle.bit_vec.crate.needs {𝓁} as needs
+from Rattle.bit_vec.specs.Lemmas.Bits use bit_append, bit_at, bit_beyond, bit_set, got, places
+from Rattle.bit_vec.specs use xor
+from Rattle.bit_vec.specs.Words use Written, bit, closed, needed, opened, tally
+from native.Bits use
+    bit_and-le_left, bit_not_of_lt, bit_or-lt-two-pow, bit_xor-lt-two-pow, test_bit-bit_xor, bit_or-eq-zero_iff,
+    bit_xor-eq-zero_iff, eq_of_test_bit-eq_of_lt, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or,
+    test_bit-div-two-pow, test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-two-pow-sub-one, test_bit_def,
+    test_bit_of_lt-two-pow, one-test_bit, eq_of_test_bit-eq, two-pow-lt-two-pow, two-pow-pos, zero-test_bit
+from native.Bool use eqb, leb, ltb
+from native.List use
+    get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, set-get_or
+from native.Nat use mod-add-mod, mod-eq_of_lt, one-mul
+from std.Bool use Bool, beq, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- One turn, whatever the loop
+
+pub write_step : {f : ℕ → Bool} {old words new : List ℕ} {j w next : ℕ}
+    → Written f j old words
+    → j < length words
+    → new ≡ set words j w
+    → next ≡ j + 1
+    → ((k : ℕ) → k < 32 → test_bit w k ≡ f (32 * j + k))
+    → Written f next old new
+write_step {f = f} {old = old} {words = words} {new = new} {j = j} {w = w} {next = next} (size, so_far) here is after wrote =
+    (ap length is ∙ length-set words j w ∙ size, λ i.
+      let written : bit new i ≡ cond (eqb (i / 32) j) (test_bit w (i % 32)) (bit words i) =
+              ap (λ it. bit it i) is ∙ bit_set words j w i here in
+      let cases : (i / 32 ≡ j) ⊎ ((i < 32 * j) ⊎ (32 * (j + 1) ≤ i)) = omega in
+      elim cases [
+        | inl same ↦
+            let turn : eqb (i / 32) j ≡ true = grind only (same) in
+            let early : ltb i (32 * next) ≡ true = grind only (same, after) in
+            let place : 32 * j + i % 32 ≡ i = omega only (same) in
+            written
+            ∙ ap (λ c. cond c (test_bit w (i % 32)) (bit words i)) turn
+            ∙ wrote (i % 32) omega
+            ∙ ap f place
+            ∙ ap (λ c. cond c (f i) (bit old i)) (sym early)
+        | inr (inl before) ↦
+            let other : eqb (i / 32) j ≡ false = grind only (before) in
+            let same : ltb i (32 * j) ≡ ltb i (32 * next) = grind only (before, after) in
+            written
+            ∙ ap (λ c. cond c (test_bit w (i % 32)) (bit words i)) other
+            ∙ so_far i
+            ∙ ap (λ c. cond c (f i) (bit old i)) same
+        | inr (inr past) ↦
+            let other : eqb (i / 32) j ≡ false = grind only (past) in
+            let same : ltb i (32 * j) ≡ ltb i (32 * next) = grind only (past, after) in
+            written
+            ∙ ap (λ c. cond c (test_bit w (i % 32)) (bit words i)) other
+            ∙ so_far i
+            ∙ ap (λ c. cond c (f i) (bit old i)) same
+      ])
+
+-- A word that wasn't written yet has the old bits.
+pub not_yet : {f : ℕ → Bool} {old words : List ℕ} {j v : ℕ}
+    → Written f j old words
+    → get_elem? words j ≡ some v
+    → j < length words
+    → (k : ℕ) → k < 32 → test_bit v k ≡ bit old (32 * j + k)
+not_yet {f = f} {old = old} {words = words} {j = j} {v = v} (_, so_far) is here k small =
+    let late : ltb (32 * j + k) (32 * j) ≡ false = grind only (small) in
+    ap (λ w. test_bit w k) (sym (got {words = words} here is))
+    ∙ sym (bit_at words j k small)
+    ∙ so_far (32 * j + k)
+    ∙ ap (λ c. cond c (f (32 * j + k)) (bit old (32 * j + k))) late
+
+-- When all words are written.
+pub finished : {f : ℕ → Bool} {old words new : List ℕ} {j : ℕ}
+    → Written f j old words → length words ≤ j → new ≡ words → Written f (length old) old new
+finished {f = f} {old = old} {words = words} {new = new} {j = j} (size, so_far) enough is =
+    (ap length is ∙ size, λ i.
+      ap (λ it. bit it i) is
+      ∙ so_far i
+      ∙ (let cases : (i < 32 * length old) ⊎ (32 * length old ≤ i) = omega in
+        elim cases [
+          | inl low ↦
+              let same : ltb i (32 * j) ≡ ltb i (32 * length old) = grind only (low, size, enough) in
+              ap (λ c. cond c (f i) (bit old i)) same
+          | inr high ↦
+              let no : ltb i (32 * length old) ≡ false = grind only (high) in
+              sym (so_far i)
+              ∙ bit_beyond words i (omega only (high, size))
+              ∙ sym (bit_beyond old i high)
+              ∙ ap (λ c. cond c (f i) (bit old i)) (sym no)
+        ]))
+
+-- A list of words that grows by one.
+pub push_step : {f : ℕ → Bool} {words new : List ℕ} {j w next : ℕ}
+    → length words ≡ j
+    → ((i : ℕ) → i < 32 * j → bit words i ≡ f i)
+    → new ≡ words ++ [ w ]
+    → next ≡ j + 1
+    → ((k : ℕ) → k < 32 → test_bit w k ≡ f (32 * j + k))
+    → (length new ≡ next) × ((i : ℕ) → i < 32 * next → bit new i ≡ f i)
+push_step {f = f} {words = words} {new = new} {j = j} {w = w} {next = next} size so_far is after wrote =
+    (let more = length-append words [ w ] in omega only (ap length is, more, size, after), λ i below.
+      let written : bit new i ≡ cond (eqb (i / 32) (length words)) (test_bit w (i % 32)) (bit words i) =
+              ap (λ it. bit it i) is ∙ bit_append words w i in
+      let cases : (i / 32 ≡ j) ⊎ (i < 32 * j) = omega only (below, after) in
+      elim cases [
+        | inl same ↦
+            let turn : eqb (i / 32) (length words) ≡ true = grind only (same, size) in
+            let place : 32 * j + i % 32 ≡ i = omega only (same) in
+            written
+            ∙ ap (λ c. cond c (test_bit w (i % 32)) (bit words i)) turn
+            ∙ wrote (i % 32) omega
+            ∙ ap f place
+        | inr before ↦
+            let other : eqb (i / 32) (length words) ≡ false = grind only (before, size) in
+            written ∙ ap (λ c. cond c (test_bit w (i % 32)) (bit words i)) other ∙ so_far i before
+      ])
+
+-- The bit at `k` of a word that was read.
+pub word_bit : {words : List ℕ} {j v : ℕ} → get_elem? words j ≡ some v → j < length words
+    → (k : ℕ) → k < 32 → test_bit v k ≡ bit words (32 * j + k)
+word_bit {words = words} {j = j} is here k small =
+    ap (λ w. test_bit w k) (sym (got {words = words} here is)) ∙ sym (bit_at words j k small)
+
+-- ---- Masks and shifts
+
+pub all_ones : (k : ℕ) → test_bit 4294967295 k ≡ ltb k 32
+all_ones k = test_bit-two-pow-sub-one 32 k
+
+pub flipped : (w k : ℕ) → w < 2 ^ 32 → test_bit (2 ^ 32 - 1 - w) k ≡ (ltb k 32 && not (test_bit w k))
+flipped w k fits = ap (λ x. test_bit x k) (sym (bit_not_of_lt 32 w fits)) ∙ test_bit-bit_not 32 w k
+
+pub words-mask_below-overflow_sub-result : needs.words-mask_below-overflow_sub-result-goal
+words-mask_below-overflow_sub-result known =
+    let count = known.args.count in
+    let some : 0 < 2 ^ count = two-pow-pos count in
+    let fits : 2 ^ count < 2 ^ 32 = two-pow-lt-two-pow count 32 known.requires in
+    omega only (some, mod-eq_of_lt fits, ap (λ n. n % 2 ^ 32) (one-mul (2 ^ count)))
+
+pub words-mask_below-returns : needs.words-mask_below-returns-goal
+words-mask_below-returns known i =
+    let count = known.args.count in
+    let fits : 2 ^ count < 2 ^ 32 = two-pow-lt-two-pow count 32 known.requires in
+    ap (λ n. test_bit (n - 1) i) (ap (λ n. n % 2 ^ 32) (one-mul (2 ^ count)) ∙ mod-eq_of_lt fits)
+    ∙ test_bit-two-pow-sub-one count i
+
+pub words-fill-loop-i-preserved : needs.words-fill-loop-i-preserved-goal
+words-fill-loop-i-preserved known =
+    let here : known.loop-i.i < length known.loop-i.words = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    (omega only (known.i.is, here, known.loop-i.words-keeps_length),
+      write_step known.loop-i.invariant.1 here refl known.i.is λ k small. known.repeated-word.ensures.value k small)
+
+pub words-repeated-returns : needs.words-repeated-returns-goal
+words-repeated-returns known k small = elim known.if-bit.branch [
+  | inl way ↦
+      ap (λ w. test_bit w k) way.value-is
+      ∙ all_ones k
+      ∙ (let yes : ltb k 32 ≡ true = grind only (small) in yes)
+      ∙ sym way.if-bit.is
+  | inr way ↦ ap (λ w. test_bit w k) way.value-is ∙ zero-test_bit k ∙ sym way.if-bit.is
+]
+
+pub words-flip-loop-i-preserved : needs.words-flip-loop-i-preserved-goal
+words-flip-loop-i-preserved known =
+    let here : known.loop-i.i < length known.loop-i.words = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    (omega only (known.i.is, here, known.loop-i.words-keeps_length),
+      write_step known.loop-i.invariant.1 here refl known.i.is λ k small.
+        flipped known.element-words.value k known.ranges-words.value
+        ∙ (let yes : ltb k 32 ≡ true = grind only (small) in ap (λ b. b && not (test_bit known.element-words.value k)) yes)
+        ∙ ap not (not_yet known.loop-i.invariant.1 known.element-words.is here k small))
+
+-- ---- Reading at any place
+
+-- What a shift down leaves of a word, and what a shift up brings from the next one.
+low_part : {words : List ℕ} {at v : ℕ} → get_elem? words (at / 32) ≡ some v → at / 32 < length words → v < 2 ^ 32
+    → (i : ℕ) → test_bit (v / 2 ^ (at % 32)) i ≡ (ltb (at % 32 + i) 32 && bit words (at + i))
+low_part {words = words} {at = at} {v = v} is here fits i =
+    let s = at % 32 in
+    test_bit-div-two-pow s v i
+    ∙ (let cases : (s + i < 32) ⊎ (32 ≤ s + i) = omega in
+      elim cases [
+        | inl low ↦
+            let yes : ltb (s + i) 32 ≡ true = grind only (low) in
+            let place : 32 * (at / 32) + (s + i) ≡ at + i = omega in
+            word_bit is here (s + i) low
+            ∙ ap (bit words) place
+            ∙ ap (λ b. b && bit words (at + i)) (sym yes)
+        | inr high ↦
+            let no : ltb (s + i) 32 ≡ false = grind only (high) in
+            test_bit_of_lt-two-pow 32 v (s + i) fits high ∙ ap (λ b. b && bit words (at + i)) (sym no)
+      ])
+
+high_part : {words : List ℕ} {at v : ℕ} → get_elem? words (at / 32 + 1) ≡ some v → at / 32 + 1 < length words
+    → (at % 32 ≡ 0 → ⊥)
+    → (i : ℕ) → i < 32 → test_bit (v * 2 ^ (32 - at % 32) % 2 ^ 32) i ≡ (not (ltb (at % 32 + i) 32) && bit words (at + i))
+high_part {words = words} {at = at} {v = v} is here odd i small =
+    let s = at % 32 in
+    let yes : ltb i 32 ≡ true = grind only (small) in
+    test_bit-mod-two-pow 32 (v * 2 ^ (32 - s)) i
+    ∙ ap (λ b. b && test_bit (v * 2 ^ (32 - s)) i) yes
+    ∙ test_bit-mul-two-pow (32 - s) v i
+    ∙ (let cases : (s + i < 32) ⊎ (32 ≤ s + i) = omega in
+      elim cases [
+        | inl low ↦
+            let no : leb (32 - s) i ≡ false = grind only (low) in
+            let low' : ltb (s + i) 32 ≡ true = grind only (low) in
+            ap (λ b. b && test_bit v (i - (32 - s))) no ∙ ap (λ b. not b && bit words (at + i)) (sym low')
+        | inr high ↦
+            let turn : leb (32 - s) i ≡ true = grind only (high) in
+            let high' : ltb (s + i) 32 ≡ false = grind only (high) in
+            let place : 32 * (at / 32 + 1) + (i - (32 - s)) ≡ at + i = omega only (high, odd) in
+            ap (λ b. b && test_bit v (i - (32 - s))) turn
+            ∙ word_bit is here (i - (32 - s)) (omega only (small, odd))
+            ∙ ap (bit words) place
+            ∙ ap (λ b. not b && bit words (at + i)) (sym high')
+      ])
+
+-- `first` and `shift` are the quotient and the rest.
+only_low : {words : List ℕ} {at first shift v low : ℕ} → first ≡ at / 32 → shift ≡ at % 32
+    → get_elem? words first ≡ some v → v < 2 ^ 32 → at < 32 * length words
+    → (shift ≡ 0) ⊎ (length words ≤ first + 1)
+    → low ≡ v / 2 ^ shift
+    → (i : ℕ) → i < 32 → test_bit low i ≡ bit words (at + i)
+only_low {words = words} {at = at} {v = v} is_first is_shift is fits inside end is_low i small =
+    ap (λ w. test_bit w i) (is_low ∙ ap (λ s. v / 2 ^ s) is_shift)
+    ∙ low_part {at = at} (ap (get_elem? words) (sym is_first) ∙ is) (omega only (inside)) fits i
+    ∙ (let cases : (at % 32 + i < 32) ⊎ (32 ≤ at % 32 + i) = omega in
+      elim cases [
+        | inl low ↦
+            let yes : ltb (at % 32 + i) 32 ≡ true = grind only (low) in ap (λ b. b && bit words (at + i)) yes
+        | inr high ↦
+            let no : ltb (at % 32 + i) 32 ≡ false = grind only (high) in
+            ap (λ b. b && bit words (at + i)) no
+            ∙ sym (bit_beyond words (at + i) (elim end [
+                | inl none ↦ absurd (omega only (none, is_shift, high, small))
+                | inr last ↦ omega only (last, is_first, high)
+              ]))
+      ])
+
+pub words-read_at-returns-then-first-len : needs.words-read_at-returns-then-first-len-goal
+words-read_at-returns-then-first-len known =
+    only_low known.first.is known.shift.is known.element-words.is known.ranges-words.value known.requires
+      (elim known.after-if-shift-eq0-2.branch [
+        | inl way ↦ inl way.if-shift-eq0.is
+        | inr way ↦ inr (omega only (way.if-first-len.is, way.len.ensures.value))
+      ])
+      known.low.is
+
+both_parts : {words : List ℕ} {at first shift v w low : ℕ} → first ≡ at / 32 → shift ≡ at % 32 → (shift ≡ 0 → ⊥)
+    → get_elem? words first ≡ some v → v < 2 ^ 32
+    → get_elem? words (first + 1) ≡ some w → first + 1 < length words
+    → low ≡ v / 2 ^ shift
+    → (i : ℕ) → i < 32 → test_bit (bit_or low (w * 2 ^ (32 - shift) % 2 ^ 32)) i ≡ bit words (at + i)
+both_parts {words = words} {at = at} {first = first} {shift = shift} {v = v} {w = w} {low = low}
+    is_first is_shift odd is fits is_next here is_low i small =
+    test_bit-bit_or low (w * 2 ^ (32 - shift) % 2 ^ 32) i
+    ∙ ap (λ b. b || test_bit (w * 2 ^ (32 - shift) % 2 ^ 32) i)
+        (ap (λ x. test_bit x i) (is_low ∙ ap (λ s. v / 2 ^ s) is_shift)
+          ∙ low_part {at = at} (ap (get_elem? words) (sym is_first) ∙ is) (omega only (is_first, here)) fits i)
+    ∙ ap (λ b. (ltb (at % 32 + i) 32 && bit words (at + i)) || b)
+        (ap (λ s. test_bit (w * 2 ^ (32 - s) % 2 ^ 32) i) is_shift
+          ∙ high_part {at = at} (ap (λ j. get_elem? words (j + 1)) (sym is_first) ∙ is_next) (omega only (is_first, here))
+              (λ none. odd (is_shift ∙ none)) i small)
+    ∙ one_side (ltb (at % 32 + i) 32) (bit words (at + i))
+  where
+    one_side : (c b : Bool) → ((c && b) || (not c && b)) ≡ b
+    one_side true true = refl
+    one_side true false = refl
+    one_side false true = refl
+    one_side false false = refl
+
+pub words-read_at-returns : needs.words-read_at-returns-goal
+words-read_at-returns known =
+    both_parts known.first.is known.shift.is known.if-shift-eq0.is known.element-words.is known.ranges-words.value
+      known.element-words-2.is (omega only (known.if-first-len.is, known.len.ensures.value)) known.low.is
+
+-- ---- The last word
+
+turned : (a b : Bool) → (a && b) ≡ (b && a)
+turned true true = refl
+turned true false = refl
+turned false true = refl
+turned false false = refl
+
+cut_word : {old new : List ℕ} {bits v mask : ℕ} → length old ≡ needed bits → (bits % 32 ≡ 0 → ⊥)
+    → get_elem? old (bits / 32) ≡ some v
+    → ((i : ℕ) → test_bit mask i ≡ ltb i (bits % 32))
+    → new ≡ set old (bits / 32) (bit_and v mask)
+    → (i : ℕ) → bit new i ≡ (ltb i bits && bit old i)
+cut_word {old = old} {bits = bits} {v = v} {mask = mask} size odd is_v masks is =
+    places _ _ λ j k small.
+      let at = bits / 32 in
+      let here : at < length old = omega only (size, odd) in
+      let i = 32 * j + k in
+      let word : i / 32 ≡ j = omega only (small) in
+      let place : i % 32 ≡ k = omega only (small) in
+      ap (λ it. bit it i) is
+      ∙ bit_set old at (bit_and v mask) i here
+      ∙ (let cases : (j ≡ at) ⊎ ((j < at) ⊎ (at < j)) = omega in
+        elim cases [
+          | inl same ↦
+              let turn : eqb (i / 32) at ≡ true = grind only (same, word) in
+              let mask_is : ltb (i % 32) (bits % 32) ≡ ltb i bits = grind only (same, place, small) in
+              let v_is : test_bit v (i % 32) ≡ bit old i =
+                      word_bit is_v here (i % 32) (omega only (small))
+                      ∙ ap (bit old) (let e : 32 * at + i % 32 ≡ i = omega only (same, place) in e) in
+              ap (λ c. cond c (test_bit (bit_and v mask) (i % 32)) (bit old i)) turn
+              ∙ test_bit-bit_and v mask (i % 32)
+              ∙ ap (λ b. test_bit v (i % 32) && b) (masks (i % 32) ∙ mask_is)
+              ∙ ap (λ b. b && ltb i bits) v_is
+              ∙ turned (bit old i) (ltb i bits)
+          | inr (inl before) ↦
+              let other : eqb (i / 32) at ≡ false = grind only (before, word) in
+              let yes : ltb i bits ≡ true = grind only (before, small) in
+              ap (λ c. cond c (test_bit (bit_and v mask) (i % 32)) (bit old i)) other
+              ∙ ap (λ b. b && bit old i) (sym yes)
+          | inr (inr past) ↦
+              let other : eqb (i / 32) at ≡ false = grind only (past, word) in
+              let no : ltb i bits ≡ false = grind only (past, small) in
+              ap (λ c. cond c (test_bit (bit_and v mask) (i % 32)) (bit old i)) other
+              ∙ bit_beyond old i (omega only (past, size))
+              ∙ ap (λ b. b && bit old i) (sym no)
+        ])
+
+-- Where the words end with the bits, nothing is past them.
+no_cut : {words : List ℕ} {bits : ℕ} → length words ≡ needed bits → bits % 32 ≡ 0
+    → (i : ℕ) → bit words i ≡ (ltb i bits && bit words i)
+no_cut {words = words} {bits = bits} size even i =
+    let cases : (i < bits) ⊎ (bits ≤ i) = omega in
+    elim cases [
+      | inl low ↦ let yes : ltb i bits ≡ true = grind only (low) in ap (λ b. b && bit words i) (sym yes)
+      | inr high ↦
+          let no : ltb i bits ≡ false = grind only (high) in
+          bit_beyond words i (omega only (high, size, even)) ∙ ap (λ b. b && bit words i) (sym no)
+    ]
+
+pub words-cut-returns : needs.words-cut-returns-goal
+words-cut-returns known =
+    (ap length known.end-words ∙ known.if-bits-ne0.words-keeps_length, λ i.
+      ap (λ it. bit it i) known.end-words
+      ∙ elim known.if-bits-ne0.branch [
+        | inl way ↦
+            cut_word known.requires way.if-bits-ne0.is way.element-words.is way.mask_below.ensures.value way.words-is i
+        | inr way ↦ ap (λ it. bit it i) way.words-is ∙ no_cut known.requires way.if-bits-ne0.is i
+      ])
+
+-- ---- Counting
+
+tally_more : (f : ℕ → Bool) (m n : ℕ) → tally f (m + n) ≡ tally f m + tally (λ k. f (m + k)) n
+tally_more f m zero = ap (tally f) (let e : m + 0 ≡ m = omega in e) ∙ omega
+tally_more f m (suc n) =
+    ap (tally f) (let e : m + suc n ≡ suc (m + n) = omega in e)
+    ∙ ap (λ t. t + cond (f (m + n)) 1 0) (tally_more f m n)
+    ∙ omega
+
+popcount : (f : ℕ → Bool) (w n : ℕ) → ((k : ℕ) → k < n → f k ≡ test_bit w k) → tally f n ≡ count_ones n w
+popcount _ _ zero _ = refl
+popcount f w (suc n) same =
+    ap (λ t. t + cond (f n) 1 0) (popcount f w n λ k below. same k omega)
+    ∙ ap (λ b. count_ones n w + cond b 1 0) (same n omega ∙ test_bit_def w n)
+    ∙ ap (λ d. count_ones n w + d) (digit (w / 2 ^ n % 2) omega)
+    ∙ (let e : count_ones n w + w / 2 ^ n % 2 ≡ w / 2 ^ n % 2 + count_ones n w = omega in e)
+  where
+    digit : (d : ℕ) → d < 2 → cond (eqb d 1) 1 0 ≡ d
+    digit zero _ = refl
+    digit (suc zero) _ = refl
+    digit (suc (suc _)) never = absurd (omega never)
+
+count_step : (f : ℕ → Bool) (j w sum next after : ℕ)
+    → sum ≡ tally f (32 * j) % 2 ^ 64
+    → ((k : ℕ) → k < 32 → f (32 * j + k) ≡ test_bit w k)
+    → next ≡ (sum + count_ones 32 w) % 2 ^ 64
+    → after ≡ j + 1
+    → next ≡ tally f (32 * after) % 2 ^ 64
+count_step f j w sum next after so_far same is is_after =
+    is
+    ∙ ap (λ s. (s + count_ones 32 w) % 2 ^ 64) so_far
+    ∙ mod-add-mod (tally f (32 * j)) (2 ^ 64) (count_ones 32 w)
+    ∙ ap (λ c. (tally f (32 * j) + c) % 2 ^ 64) (sym (popcount (λ k. f (32 * j + k)) w 32 same))
+    ∙ ap (λ c. c % 2 ^ 64) (sym (tally_more f (32 * j) 32))
+    ∙ ap (λ n. tally f n % 2 ^ 64) (let e : 32 * j + 32 ≡ 32 * after = omega only (is_after) in e)
+
+pub words-count_ones-loop-i-preserved : needs.words-count_ones-loop-i-preserved-goal
+words-count_ones-loop-i-preserved known =
+    let here : known.loop-i.i < length known.args.words.now = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    (omega only (known.i.is, here),
+      count_step (bit known.args.words.now) known.loop-i.i known.element-words.value known.loop-i.sum
+        known.wrapping_add-sum.result known.i.result
+        known.loop-i.invariant.1 (λ k small. sym (word_bit known.element-words.is here k small))
+        (known.wrapping_add-sum.ensures.value
+          ∙ ap (λ c. (known.loop-i.sum + c) % 2 ^ 64) known.count_ones.ensures.value.0)
+        known.i.is)
+
+-- ---- Whether all or none are 1
+
+full_word : {words : List ℕ} {j v next : ℕ} {b : Bool} (all : ℕ) → next ≡ j + 1
+    → ((k : ℕ) → k < 32 → test_bit all k ≡ b)
+    → get_elem? words j ≡ some v → j < length words → v ≡ all
+    → ((i : ℕ) → i < 32 * j → bit words i ≡ b)
+    → (i : ℕ) → i < 32 * next → bit words i ≡ b
+full_word {words = words} {j = j} all after alls is here same so_far i below =
+    let cases : (i < 32 * j) ⊎ (i / 32 ≡ j) = omega only (below, after) in
+    elim cases [
+      | inl before ↦ so_far i before
+      | inr turn ↦
+          let place : i ≡ 32 * j + i % 32 = omega only (turn) in
+          ap (bit words) place
+          ∙ sym (word_bit is here (i % 32) omega)
+          ∙ ap (λ w. test_bit w (i % 32)) same
+          ∙ alls (i % 32) omega
+    ]
+
+max_bit : (k : ℕ) → k < 32 → test_bit 4294967295 k ≡ true
+max_bit k small = all_ones k ∙ (let yes : ltb k 32 ≡ true = grind only (small) in yes)
+
+pub words-is_all-loop-i-preserved : needs.words-is_all-loop-i-preserved-goal
+words-is_all-loop-i-preserved known =
+    let here : known.loop-i.i < length known.args.words.now = omega only (known.loop-i-test.is, known.whole.is, known.requires) in
+    (omega only (known.i.is, known.loop-i-test.is),
+      full_word 4294967295 known.i.is max_bit known.element-words.is here known.if-words-ne4294967295.is
+        known.loop-i.invariant.1)
+
+pub words-is_all-returns-then-words-ne4294967295-clause-no : needs.words-is_all-returns-then-words-ne4294967295-clause-no-goal
+words-is_all-returns-then-words-ne4294967295-clause-no known every =
+    let j = known.loop-i.i in
+    let here : known.loop-i.i < length known.args.words.now = omega only (known.loop-i-test.is, known.whole.is, known.requires) in
+    absurd (known.if-words-ne4294967295.is
+      (eq_of_test_bit-eq_of_lt 32 known.element-words.value 4294967295 known.ranges-words.value omega λ k small.
+        word_bit known.element-words.is here k small
+        ∙ every (32 * j + k) (omega only (small, known.loop-i-test.is, known.whole.is))
+        ∙ sym (max_bit k small)))
+
+pub words-is_all-returns-clause-yes : needs.words-is_all-returns-clause-yes-goal
+words-is_all-returns-clause-yes known is i below =
+    let words = known.args.words.now in
+    let v = known.element-words.value in
+    let mask = known.mask_below-mask.result in
+    let whole = known.whole.is in
+    let here : known.whole.result < length known.args.words.now = omega only (whole, known.requires, known.if-bits-eq0.is) in
+    let same : bit_and v mask ≡ mask = grind only (is) in
+    let cases : (i < 32 * known.loop-i.i) ⊎ (i / 32 ≡ known.whole.result) =
+            omega only (below, whole, known.loop-i-test.is) in
+    elim cases [
+      | inl before ↦ known.loop-i.invariant.1 i before
+      | inr last ↦
+          let place : i ≡ 32 * known.whole.result + i % 32 = omega only (last) in
+          let in_mask : test_bit mask (i % 32) ≡ true =
+                  known.mask_below-mask.ensures.value (i % 32)
+                  ∙ (let yes : ltb (i % 32) (known.args.bits % 32) ≡ true = grind only (last, below, whole) in yes) in
+          let both : (test_bit v (i % 32) && test_bit mask (i % 32)) ≡ true =
+                  sym (test_bit-bit_and v mask (i % 32)) ∙ ap (λ w. test_bit w (i % 32)) same ∙ in_mask in
+          ap (bit words) place ∙ sym (word_bit known.element-words.is here (i % 32) omega) ∙ grind only (both, in_mask)
+    ]
+
+pub words-is_all-returns-clause-no : needs.words-is_all-returns-clause-no-goal
+words-is_all-returns-clause-no known every =
+    let v = known.element-words.value in
+    let mask = known.mask_below-mask.result in
+    let whole = known.whole.is in
+    let here : known.whole.result < length known.args.words.now = omega only (whole, known.requires, known.if-bits-eq0.is) in
+    let same : bit_and v mask ≡ mask = eq_of_test_bit-eq (bit_and v mask) mask λ k.
+            test_bit-bit_and v mask k
+            ∙ (let cases : (k < known.args.bits % 32) ⊎ (known.args.bits % 32 ≤ k) = omega in
+              elim cases [
+                | inl low ↦
+                    ap (λ b. b && test_bit mask k)
+                      (word_bit known.element-words.is here k (omega only (low))
+                        ∙ every (32 * known.whole.result + k) (omega only (low, whole)))
+                | inr high ↦
+                    let no : test_bit mask k ≡ false =
+                            known.mask_below-mask.ensures.value k
+                            ∙ (let no : ltb k (known.args.bits % 32) ≡ false = grind only (high) in no) in
+                    grind only (no)
+              ]) in
+    grind only (same)
+
+pub words-is_none-loop-i-preserved : needs.words-is_none-loop-i-preserved-goal
+words-is_none-loop-i-preserved known =
+    let here : known.loop-i.i < length known.args.words.now = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    full_word 0 known.i.is (λ k _. zero-test_bit k) known.element-words.is here known.if-words-ne0.is known.loop-i.invariant
+
+pub words-is_none-returns-then-words-ne0-clause-no : needs.words-is_none-returns-then-words-ne0-clause-no-goal
+words-is_none-returns-then-words-ne0-clause-no known none =
+    let j = known.loop-i.i in
+    let here : known.loop-i.i < length known.args.words.now = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    absurd (known.if-words-ne0.is
+      (eq_of_test_bit-eq_of_lt 32 known.element-words.value 0 known.ranges-words.value omega λ k small.
+        word_bit known.element-words.is here k small ∙ none (32 * j + k) ∙ sym (zero-test_bit k)))
+
+pub words-is_none-returns-clause-yes : needs.words-is_none-returns-clause-yes-goal
+words-is_none-returns-clause-yes known _ i =
+    let words = known.args.words.now in
+    let cases : (i < 32 * known.loop-i.i) ⊎ (32 * length words ≤ i) =
+            omega only (known.loop-i-test.is, known.len.ensures.value) in
+    elim cases [
+      | inl low ↦ known.loop-i.invariant i low
+      | inr high ↦ bit_beyond words i high
+    ]
+
+same : {A : Type 0} (c : Bool) (x y : A) → x ≡ y → y ≡ cond c x y
+same true _ _ is = sym is
+same false _ _ _ = refl
+
+-- ---- Making room for a bit, and closing the gap
+
+open_word : (old : ℕ → Bool) (at j v low carry : ℕ) (b : Bool) → v < 2 ^ 32 → low < 2 ^ 32
+    → ((k : ℕ) → k < 32 → test_bit v k ≡ old (32 * j + k))
+    → ((k : ℕ) → k < 32 → test_bit low k ≡ ltb (32 * j + k) at)
+    → ((k : ℕ) → k < 32
+      → test_bit carry k ≡ cond (leb (32 * j) at) (eqb (32 * j + k) at && b) (eqb k 0 && opened old at b (32 * j)))
+    → (k : ℕ) → k < 32
+    → test_bit (bit_or (bit_or (bit_and v low) (bit_and v (2 ^ 32 - 1 - low) * 2 ^ 1 % 2 ^ 32)) carry) k
+      ≡ opened old at b (32 * j + k)
+open_word old at j v low carry b fits fits_low vs lows carries k small =
+    let up = bit_and v (2 ^ 32 - 1 - low) in
+    let yes : ltb k 32 ≡ true = grind only (small) in
+    let shifted : test_bit (up * 2 ^ 1 % 2 ^ 32) k ≡ (leb 1 k && test_bit up (k - 1)) =
+            test_bit-mod-two-pow 32 (up * 2 ^ 1) k
+            ∙ ap (λ c. c && test_bit (up * 2 ^ 1) k) yes
+            ∙ test_bit-mul-two-pow 1 up k in
+    let before : 1 ≤ k → test_bit up (k - 1) ≡ (old (32 * j + (k - 1)) && not (ltb (32 * j + (k - 1)) at)) =
+            λ some.
+              let yes' : ltb (k - 1) 32 ≡ true = grind only (small) in
+              test_bit-bit_and v (2 ^ 32 - 1 - low) (k - 1)
+              ∙ ap (λ c. test_bit v (k - 1) && c)
+                  (flipped low (k - 1) fits_low ∙ ap (λ c. c && not (test_bit low (k - 1))) yes'
+                    ∙ ap not (lows (k - 1) (omega only (small))))
+              ∙ ap (λ c. c && not (ltb (32 * j + (k - 1)) at)) (vs (k - 1) (omega only (small))) in
+    test_bit-bit_or (bit_or (bit_and v low) (up * 2 ^ 1 % 2 ^ 32)) carry k
+    ∙ ap (λ c. c || test_bit carry k)
+        (test_bit-bit_or (bit_and v low) (up * 2 ^ 1 % 2 ^ 32) k
+          ∙ ap (λ c. c || test_bit (up * 2 ^ 1 % 2 ^ 32) k)
+              (test_bit-bit_and v low k ∙ ap (λ c. c && test_bit low k) (vs k small) ∙ ap (λ c. old (32 * j + k) && c) (lows k small))
+          ∙ ap (λ c. (old (32 * j + k) && ltb (32 * j + k) at) || c) shifted)
+    ∙ ap (λ c. ((old (32 * j + k) && ltb (32 * j + k) at) || (leb 1 k && test_bit up (k - 1))) || c) (carries k small)
+    ∙ (let cases : (k ≡ 0) ⊎ (1 ≤ k) = omega in
+      elim cases [
+        | inl first ↦
+            let same : 32 * j + k ≡ 32 * j = omega only (first) in
+            grind only (first, same)
+        | inr later ↦
+            let same : 32 * j + (k - 1) ≡ 32 * j + k - 1 = omega only (later) in
+            let up_is : test_bit up (k - 1) ≡ (old (32 * j + k - 1) && not (ltb (32 * j + k - 1) at)) =
+                    before later ∙ ap (λ n. old n && not (ltb n at)) same in
+            grind only (later, up_is)
+      ])
+
+open_first : (at mask carry j : ℕ) (b : Bool) (old : ℕ → Bool) → j ≡ at / 32
+    → ((k : ℕ) → test_bit mask k ≡ ltb k (at % 32))
+    → carry ≡ cond b 1 0 * 2 ^ (at % 32) % 2 ^ 32
+    → ((k : ℕ) → k < 32 → test_bit mask k ≡ ltb (32 * j + k) at)
+      × ((k : ℕ) → k < 32
+        → test_bit carry k ≡ cond (leb (32 * j) at) (eqb (32 * j + k) at && b) (eqb k 0 && opened old at b (32 * j)))
+open_first at mask carry j b old is_j masks is =
+    (λ k small. masks k ∙ grind only (small, is_j), λ k small.
+      let yes : ltb k 32 ≡ true = grind only (small) in
+      let early : leb (32 * j) at ≡ true = grind only (is_j) in
+      let turn : eqb k (at % 32) ≡ eqb (32 * j + k) at = grind only (small, is_j) in
+      ap (λ w. test_bit w k) is
+      ∙ test_bit-mod-two-pow 32 (cond b 1 0 * 2 ^ (at % 32)) k
+      ∙ ap (λ c. c && test_bit (cond b 1 0 * 2 ^ (at % 32)) k) yes
+      ∙ test_bit-mul-two-pow (at % 32) (cond b 1 0) k
+      ∙ one b (at % 32) k
+      ∙ ap (λ c. c && b) turn
+      ∙ ap (λ c. cond c (eqb (32 * j + k) at && b) (eqb k 0 && opened old at b (32 * j))) (sym early))
+  where
+    one : (b : Bool) (s k : ℕ) → (leb s k && test_bit (cond b 1 0) (k - s)) ≡ (eqb k s && b)
+    one true s k = ap (λ c. leb s k && c) (one-test_bit (k - s)) ∙ grind
+    one false s k = ap (λ c. leb s k && c) (zero-test_bit (k - s)) ∙ grind
+
+pub words-open_at-loop-i-init : needs.words-open_at-loop-i-init-goal
+words-open_at-loop-i-init known =
+    let at = known.args.at in
+    let j = known.i.is in
+    let old = bit known.args.words.old in
+    let first = open_first at known.mask_below-low.result known.carry.result known.i.result known.args.bit old j
+            known.mask_below-low.ensures.value known.carry.is in
+    (omega only (j), first.0, first.1, (refl, λ i.
+      let cases : (i < 32 * known.i.result) ⊎ (32 * known.i.result ≤ i) = omega in
+      elim cases [
+        | inl low ↦
+            let yes : ltb i at ≡ true = grind only (low, j) in
+            same (ltb i (32 * known.i.result)) (opened old at known.args.bit i) (old i) (ap (λ c. cond c (old i) (cond (eqb i at) known.args.bit (old (i - 1)))) yes)
+        | inr high ↦
+            let no : ltb i (32 * known.i.result) ≡ false = grind only (high) in
+            ap (λ c. cond c (opened old at known.args.bit i) (old i)) (sym no)
+      ]))
+
+pub words-open_at-loop-i-preserved : needs.words-open_at-loop-i-preserved-goal
+words-open_at-loop-i-preserved known =
+    let it = known.loop-i in
+    let old = bit known.args.words.old in
+    let at = known.args.at in
+    let b = known.args.bit in
+    let v = known.element-words.value in
+    let inv = it.invariant in
+    let here : known.loop-i.i < length known.loop-i.words = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    let vs = not_yet inv.3 known.element-words.is here in
+    let next = known.i-2.is in
+    (omega only (inv.0, next),
+      (λ k small. zero-test_bit k ∙ grind only (inv.0, next)),
+      (λ k small.
+        let late : leb (32 * known.i-2.result) at ≡ false = grind only (inv.0, next) in
+        ap (λ w. test_bit w k) known.carry-2.is
+        ∙ test_bit-div-two-pow 31 v k
+        ∙ (let cases : (k ≡ 0) ⊎ (1 ≤ k) = omega in
+          elim cases [
+            | inl first ↦
+                let last : 32 * it.i + 31 ≡ 32 * known.i-2.result - 1 = omega only (next) in
+                let zero_is : eqb k 0 ≡ true = grind only (first) in
+                let far : ltb (32 * known.i-2.result) at ≡ false = grind only (inv.0, next) in
+                let far' : eqb (32 * known.i-2.result) at ≡ false = grind only (inv.0, next) in
+                ap (λ n. test_bit v (31 + n)) first
+                ∙ vs 31 omega
+                ∙ ap old last
+                ∙ grind only (zero_is, far, far', late)
+            | inr later ↦
+                test_bit_of_lt-two-pow 32 v (31 + k) known.ranges-word.word (omega only (later))
+                ∙ grind only (later, late)
+          ])),
+      write_step inv.3 here refl next
+        (open_word old at it.i v it.low it.carry b known.ranges-word.word known.ranges-loop-i.low vs inv.1 inv.2))
+
+pub words-open_at-returns : needs.words-open_at-returns-goal
+words-open_at-returns known =
+    finished known.loop-i.invariant.3 (omega only (known.loop-i-test.is, known.len.ensures.value)) known.end-words
+
+close_word : (old : ℕ → Bool) (at j v low next : ℕ) → v < 2 ^ 32 → low < 2 ^ 32
+    → at < 32 * (j + 1)
+    → ((k : ℕ) → k < 32 → test_bit v k ≡ old (32 * j + k))
+    → ((k : ℕ) → k < 32 → test_bit low k ≡ ltb (32 * j + k) at)
+    → test_bit next 0 ≡ old (32 * j + 32)
+    → (k : ℕ) → k < 32
+    → test_bit (bit_or (bit_or (bit_and v low) (bit_and (v / 2 ^ 1) (2 ^ 32 - 1 - low))) (next * 2 ^ 31 % 2 ^ 32)) k
+      ≡ closed old at (32 * j + k)
+close_word old at j v low next fits fits_low inside vs lows next_is k small =
+    let down = bit_and (v / 2 ^ 1) (2 ^ 32 - 1 - low) in
+    let yes : ltb k 32 ≡ true = grind only (small) in
+    let top : test_bit (next * 2 ^ 31 % 2 ^ 32) k ≡ (leb 31 k && test_bit next (k - 31)) =
+            test_bit-mod-two-pow 32 (next * 2 ^ 31) k
+            ∙ ap (λ c. c && test_bit (next * 2 ^ 31) k) yes
+            ∙ test_bit-mul-two-pow 31 next k in
+    let down_is : test_bit down k ≡ (test_bit v (1 + k) && not (ltb (32 * j + k) at)) =
+            test_bit-bit_and (v / 2 ^ 1) (2 ^ 32 - 1 - low) k
+            ∙ ap (λ c. c && test_bit (2 ^ 32 - 1 - low) k) (test_bit-div-two-pow 1 v k)
+            ∙ ap (λ c. test_bit v (1 + k) && c)
+                (flipped low k fits_low ∙ ap (λ c. c && not (test_bit low k)) yes ∙ ap not (lows k small)) in
+    test_bit-bit_or (bit_or (bit_and v low) down) (next * 2 ^ 31 % 2 ^ 32) k
+    ∙ ap (λ c. test_bit (bit_or (bit_and v low) down) k || c) top
+    ∙ ap (λ c. c || (leb 31 k && test_bit next (k - 31)))
+        (test_bit-bit_or (bit_and v low) down k
+          ∙ ap (λ c. c || test_bit down k)
+              (test_bit-bit_and v low k ∙ ap (λ c. c && test_bit low k) (vs k small) ∙ ap (λ c. old (32 * j + k) && c) (lows k small))
+          ∙ ap (λ c. (old (32 * j + k) && ltb (32 * j + k) at) || c) down_is)
+    ∙ (let cases : (k ≡ 31) ⊎ (k < 31) = omega in
+      elim cases [
+        | inl last ↦
+            let out : test_bit v (1 + k) ≡ false = test_bit_of_lt-two-pow 32 v (1 + k) fits (omega only (last)) in
+            let got_next : test_bit next (k - 31) ≡ old (32 * j + k + 1) =
+                    ap (test_bit next) (let e : k - 31 ≡ 0 = omega only (last) in e)
+                    ∙ next_is
+                    ∙ ap old (let e : 32 * j + 32 ≡ 32 * j + k + 1 = omega only (last) in e) in
+            let late : ltb (32 * j + k) at ≡ false = grind only (last, inside) in
+            grind only (last, out, got_next, late)
+        | inr early ↦
+            let moved : test_bit v (1 + k) ≡ old (32 * j + k + 1) =
+                    vs (1 + k) (omega only (early)) ∙ ap old (let e : 32 * j + (1 + k) ≡ 32 * j + k + 1 = omega in e) in
+            grind only (early, moved)
+      ])
+
+pub words-close_at-loop-i-init : needs.words-close_at-loop-i-init-goal
+words-close_at-loop-i-init known =
+    let at = known.args.at in
+    let j = known.i.is in
+    let old = bit known.args.words.old in
+    (omega only (j),
+      (λ k small. known.mask_below-low.ensures.value k ∙ grind only (small, j)),
+      (refl, λ i.
+        let cases : (i < 32 * known.i.result) ⊎ (32 * known.i.result ≤ i) = omega in
+        elim cases [
+          | inl low ↦
+              let yes : ltb i at ≡ true = grind only (low, j) in
+              same (ltb i (32 * known.i.result)) (closed old at i) (old i)
+                (ap (λ c. cond c (old i) (old (i + 1))) yes)
+          | inr high ↦
+              let no : ltb i (32 * known.i.result) ≡ false = grind only (high) in
+              ap (λ c. cond c (closed old at i) (old i)) (sym no)
+        ]))
+
+pub words-close_at-loop-i-preserved : needs.words-close_at-loop-i-preserved-goal
+words-close_at-loop-i-preserved known =
+    let it = known.loop-i in
+    let words = it.words in
+    let old = bit known.args.words.old in
+    let at = known.args.at in
+    let v = known.element-words.value in
+    let inv = it.invariant in
+    let here : it.i < length words = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    let vs = not_yet inv.2 known.element-words.is here in
+    let after = known.i-2.is in
+    let late : ltb (32 * it.i + 32) (32 * it.i) ≡ false = grind in
+    let same_bit : bit words (32 * it.i + 32) ≡ old (32 * it.i + 32) =
+            inv.2.1 (32 * it.i + 32) ∙ ap (λ c. cond c (closed old at (32 * it.i + 32)) (old (32 * it.i + 32))) late in
+    let next_is : test_bit known.if-i-len.next 0 ≡ old (32 * it.i + 32) =
+            elim known.if-i-len.branch [
+              | inl way ↦
+                  let there : it.i + 1 < length words = omega only (way.if-i-len.is, known.len-2.ensures.value) in
+                  ap (λ w. test_bit w 0) way.next-is
+                  ∙ word_bit way.element-words-2.is there 0 omega
+                  ∙ ap (bit words) (let e : 32 * (it.i + 1) + 0 ≡ 32 * it.i + 32 = omega in e)
+                  ∙ same_bit
+              | inr way ↦
+                  let past : 32 * length words ≤ 32 * it.i + 32 = omega only (way.if-i-len.is, known.len-2.ensures.value) in
+                  ap (λ w. test_bit w 0) way.next-is
+                  ∙ zero-test_bit 0
+                  ∙ sym (bit_beyond words (32 * it.i + 32) past)
+                  ∙ same_bit
+            ] in
+    (omega only (inv.0, after),
+      (λ k small. zero-test_bit k ∙ grind only (inv.0, after)),
+      write_step inv.2 here refl after
+        (close_word old at it.i v it.low known.if-i-len.next known.ranges-word.word known.ranges-loop-i.low inv.0 vs
+          inv.1 next_is))
+
+pub words-close_at-returns : needs.words-close_at-returns-goal
+words-close_at-returns known =
+    finished known.loop-i.invariant.2 (omega only (known.loop-i-test.is, known.len.ensures.value)) known.end-words
+
+pub words-copy_bits-loop-i-preserved : needs.words-copy_bits-loop-i-preserved-goal
+words-copy_bits-loop-i-preserved known =
+    let it = known.loop-i in
+    let old = known.args.onto.old in
+    let words = known.args.words.now in
+    let from = known.args.from in
+    let start = length old in
+    let bits : ℕ → Bool = λ i. cond (ltb i (32 * start)) (bit old i) (bit words (from + (i - 32 * start))) in
+    let after = known.i.is in
+    let (low, size, so_far) = it.invariant in
+    let step = push_step {f = bits} {next = start + known.i.result} size so_far known.push.ensures.value (omega only (after))
+            λ k small.
+              let late : ltb (32 * (start + it.i) + k) (32 * start) ≡ false = grind in
+              known.read_at.ensures.value k small
+              ∙ ap (bit words)
+                  (let e : from + it.i * 32 + k ≡ from + (32 * (start + it.i) + k - 32 * start) = omega in e)
+              ∙ ap
+                  (λ c. cond c (bit old (32 * (start + it.i) + k)) (bit words (from + (32 * (start + it.i) + k - 32 * start))))
+                  (sym late) in
+    (omega only (after, known.loop-i-test.is), step.0, step.1)
+
+-- ---- Two lists of words
+
+set_back : {words old new : List ℕ} {j v w : ℕ} → get_elem? words j ≡ some v → j < length words
+    → ((k : ℕ) → j ≤ k → get_or words k 0 ≡ get_or old k 0)
+    → new ≡ set words j w
+    → new ≡ old
+    → (v ≡ w) × (words ≡ old)
+set_back {words = words} {old = old} {new = new} {j = j} {v = v} {w = w} is here rest set_is same =
+    let v_is : get_or words j 0 ≡ v = got {words = words} here is in
+    let w_is : get_or old j 0 ≡ w =
+            ap (λ it. get_or it j 0) (sym same ∙ set_is) ∙ get_or-set_same words j w 0 here in
+    let equal : v ≡ w = sym v_is ∙ rest j omega ∙ w_is in
+    (equal,
+      sym (set-get_or words j 0)
+      ∙ ap (set words j) (v_is ∙ equal)
+      ∙ sym set_is
+      ∙ same)
+
+change_seen : {words old new : List ℕ} {j v w before after : ℕ} → get_elem? words j ≡ some v → j < length words
+    → ((k : ℕ) → j ≤ k → get_or words k 0 ≡ get_or old k 0)
+    → new ≡ set words j w
+    → after ≡ bit_or before (bit_xor v w)
+    → (before ≡ 0 → words ≡ old)
+    → (words ≡ old → before ≡ 0)
+    → (after ≡ 0 → new ≡ old) × (new ≡ old → after ≡ 0)
+change_seen {words = words} {old = old} {j = j} {v = v} {w = w} {before = before} is here rest set_is after_is forth back =
+    ((λ none.
+        let both = (bit_or-eq-zero_iff before (bit_xor v w)).0 (sym after_is ∙ none) in
+        let equal : v ≡ w = (bit_xor-eq-zero_iff v w).0 both.1 in
+        set_is
+        ∙ ap (set words j) (sym equal ∙ sym (got {words = words} here is))
+        ∙ set-get_or words j 0
+        ∙ forth both.0),
+      λ same.
+        let was = set_back is here rest set_is same in
+        after_is ∙ (bit_or-eq-zero_iff before (bit_xor v w)).1 (back was.1, (bit_xor-eq-zero_iff v w).1 was.0))
+
+joined_word : {on_bits : Bool → Bool → Bool} {old words other : List ℕ} {j a b w : ℕ} {f : ℕ → Bool}
+    → Written f j old words → j < length words → j < length other
+    → get_elem? words j ≡ some a → get_elem? other j ≡ some b
+    → ((k : ℕ) → k < 32 → test_bit w k ≡ on_bits (test_bit a k) (test_bit b k))
+    → (k : ℕ) → k < 32 → test_bit w k ≡ on_bits (bit old (32 * j + k)) (bit other (32 * j + k))
+joined_word {on_bits = on_bits} {old = old} {j = j} {b = b} so here there is_a is_b joins k small =
+    joins k small
+    ∙ ap (λ x. on_bits x (test_bit b k)) (not_yet so is_a here k small)
+    ∙ ap (on_bits (bit old (32 * j + k))) (word_bit is_b there k small)
+
+pub words-join_with-loop-i-preserved : needs.words-join_with-loop-i-preserved-goal
+words-join_with-loop-i-preserved g known =
+    let it = known.loop-i in
+    let old = known.args.words.old in
+    let other = known.args.other.now in
+    let on_bits = g.J-Join.on_bits in
+    let (_, so, rest, forth, back) = it.invariant in
+    let after = known.i.is in
+    let here : it.i < length it.words =
+            omega only (known.loop-i-test.is, known.whole.is, known.requires.0, it.words-keeps_length) in
+    let there : it.i < length other = omega only (known.loop-i-test.is, known.whole.is, known.requires.1) in
+    let seen = change_seen {new = set it.words it.i known.join-joined.result} known.element-words.is here rest refl
+            known.changes.is forth back in
+    (omega only (after, known.loop-i-test.is),
+      write_step so here refl after
+        (joined_word {on_bits = on_bits} so here there known.element-words.is known.element-other.is
+          known.join-joined.ensures.value),
+      (λ k past.
+        get_or-set-ne it.words it.i k known.join-joined.result 0 (omega only (past, after))
+        ∙ rest k (omega only (past, after))),
+      seen.0, seen.1)
+
+-- What `join_with` promises.
+abbrev Ends : (on_bits : Bool → Bool → Bool) (bits changes : ℕ) (old other new : List ℕ) → Type 0
+Ends on_bits bits changes old other new =
+    (length new ≡ length old)
+    × ((i : ℕ) → bit new i ≡ (ltb i bits && on_bits (bit old i) (bit other i)))
+    × (changes ≡ 0 → new ≡ old)
+    × (new ≡ old → changes ≡ 0)
+
+-- The last word is a whole one.
+end_even : {on_bits : Bool → Bool → Bool} {bits whole j changes before : ℕ} {old other words new : List ℕ}
+    → length old ≡ needed bits → bits % 32 ≡ 0 → whole ≡ bits / 32 → j ≤ whole → whole ≤ j
+    → Written (λ i. on_bits (bit old i) (bit other i)) j old words
+    → new ≡ words → changes ≡ before
+    → (before ≡ 0 → words ≡ old) → (words ≡ old → before ≡ 0)
+    → Ends on_bits bits changes old other new
+end_even {on_bits = on_bits} {bits = bits} {j = j} {old = old} {other = other} {words = words} {new = new}
+    size even is_whole low high (long, so) is changes_is forth back =
+    let f : ℕ → Bool = λ i. on_bits (bit old i) (bit other i) in
+    (ap length is ∙ long,
+      (λ i.
+        let cases : (i < bits) ⊎ (bits ≤ i) = omega in
+        elim cases [
+          | inl below ↦
+              let one : ltb i (32 * j) ≡ true = grind only (below, even, is_whole, low, high) in
+              let two : ltb i bits ≡ true = grind only (below) in
+              ap (λ it. bit it i) is
+              ∙ so i
+              ∙ ap (λ c. cond c (f i) (bit old i)) one
+              ∙ ap (λ c. c && f i) (sym two)
+          | inr past ↦
+              let two : ltb i bits ≡ false = grind only (past) in
+              bit_beyond new i (omega only (ap length is, long, size, even, past)) ∙ ap (λ c. c && f i) (sym two)
+        ]),
+      (λ none. is ∙ forth (sym changes_is ∙ none)),
+      λ equal. changes_is ∙ back (sym is ∙ equal))
+
+-- The last word has a part of the bits.
+end_word : {on_bits : Bool → Bool → Bool} {bits whole j changes before a b w mask joined : ℕ}
+      {old other words new : List ℕ}
+    → length old ≡ needed bits → length other ≡ needed bits → (bits % 32 ≡ 0 → ⊥)
+    → whole ≡ bits / 32 → j ≤ whole → whole ≤ j
+    → Written (λ i. on_bits (bit old i) (bit other i)) j old words
+    → ((k : ℕ) → j ≤ k → get_or words k 0 ≡ get_or old k 0)
+    → get_elem? words whole ≡ some a → get_elem? other whole ≡ some b
+    → ((k : ℕ) → k < 32 → test_bit w k ≡ on_bits (test_bit a k) (test_bit b k))
+    → ((k : ℕ) → test_bit mask k ≡ ltb k (bits % 32))
+    → joined ≡ bit_and w mask
+    → new ≡ set words whole joined → changes ≡ bit_or before (bit_xor a joined)
+    → (before ≡ 0 → words ≡ old) → (words ≡ old → before ≡ 0)
+    → Ends on_bits bits changes old other new
+end_word {on_bits = on_bits} {bits = bits} {whole = whole} {j = j} {a = a} {b = b} {w = w} {mask = mask} {joined = joined}
+    {old = old} {other = other} {words = words} {new = new}
+    size size' odd is_whole low high so rest is_a is_b joins masks is_joined is changes_is forth back =
+    let f : ℕ → Bool = λ i. on_bits (bit old i) (bit other i) in
+    let cut_f : ℕ → Bool = λ i. ltb i bits && f i in
+    let here : whole < length words = omega only (so.0, size, odd, is_whole) in
+    let there : whole < length other = omega only (size', odd, is_whole) in
+    let turn : j ≡ whole = omega only (low, high) in
+    let so' : Written f whole old words = (so.0, λ i. so.1 i ∙ ap (λ n. cond (ltb i (32 * n)) (f i) (bit old i)) turn) in
+    let early : Written cut_f whole old words =
+            (so.0, λ i.
+              so'.1 i
+              ∙ (let cases : (i < 32 * whole) ⊎ (32 * whole ≤ i) = omega in
+                elim cases [
+                  | inl low ↦
+                      let one : ltb i bits ≡ true = grind only (low, is_whole) in
+                      ap (λ c. cond (ltb i (32 * whole)) (c && f i) (bit old i)) (sym one)
+                  | inr high ↦
+                      let one : ltb i (32 * whole) ≡ false = grind only (high) in
+                      ap (λ c. cond c (f i) (bit old i)) one ∙ ap (λ c. cond c (cut_f i) (bit old i)) (sym one)
+                ])) in
+    let written = write_step {f = cut_f} {next = whole + 1} early here is refl λ k small.
+            let below : ltb k (bits % 32) ≡ ltb (32 * whole + k) bits = grind only (small, is_whole) in
+            ap (λ x. test_bit x k) is_joined
+            ∙ test_bit-bit_and w mask k
+            ∙ ap (λ c. c && test_bit mask k) (joined_word {on_bits = on_bits} so' here there is_a is_b joins k small)
+            ∙ ap (λ c. f (32 * whole + k) && c) (masks k ∙ below)
+            ∙ turned (f (32 * whole + k)) (ltb (32 * whole + k) bits) in
+    let seen = change_seen is_a here (λ k past. rest k (omega only (past, turn))) is changes_is forth back in
+    (written.0,
+      (λ i.
+        let cases : (i < 32 * (whole + 1)) ⊎ (32 * (whole + 1) ≤ i) = omega in
+        elim cases [
+          | inl below ↦
+              let one : ltb i (32 * (whole + 1)) ≡ true = grind only (below) in
+              written.1 i ∙ ap (λ c. cond c (cut_f i) (bit old i)) one
+          | inr past ↦
+              let one : ltb i bits ≡ false = grind only (past, is_whole) in
+              bit_beyond new i (omega only (written.0, size, past, is_whole)) ∙ ap (λ c. c && f i) (sym one)
+        ]),
+      seen.0, seen.1)
+
+pub words-join_with-returns : needs.words-join_with-returns-goal
+words-join_with-returns g known =
+    let it = known.loop-i in
+    let on_bits = g.J-Join.on_bits in
+    let (low, so, rest, forth, back) = it.invariant in
+    let end = known.end-words in
+    let all : Ends on_bits known.args.bits known.if-bits-ne0.changes known.args.words.old known.args.other.now
+                known.args.words.new =
+            elim known.if-bits-ne0.branch [
+              | inl way ↦
+                  end_word {on_bits = on_bits} known.requires.0 known.requires.1 way.if-bits-ne0.is known.whole.is low
+                    known.loop-i-test.is so rest way.element-words.is way.element-other.is way.join.ensures.value
+                    way.mask_below.ensures.value way.joined.is (end ∙ way.words-is) (way.changes-is ∙ way.changes.is) forth back
+              | inr way ↦
+                  end_even {on_bits = on_bits} known.requires.0 way.if-bits-ne0.is known.whole.is low known.loop-i-test.is so
+                    (end ∙ way.words-is) way.changes-is forth back
+            ] in
+    (all.0, all.1, (λ none. all.2 (grind only (none))), λ same_words. grind only (all.3 same_words))
+
+-- ---- One operation on two words
+
+pub words-impl-Join-for-Or-join-returns : needs.words-impl-Join-for-Or-join-returns-goal
+words-impl-Join-for-Or-join-returns known i _ = test_bit-bit_or known.args.a known.args.b i
+
+pub words-impl-Join-for-And-join-returns : needs.words-impl-Join-for-And-join-returns-goal
+words-impl-Join-for-And-join-returns known i _ = test_bit-bit_and known.args.a known.args.b i
+
+turned_word : (w i : ℕ) → w < 2 ^ 32 → i < 32 → test_bit (2 ^ 32 - 1 - w) i ≡ not (test_bit w i)
+turned_word w i fits small =
+    flipped w i fits
+    ∙ (let yes : ltb i 32 ≡ true = grind only (small) in ap (λ c. c && not (test_bit w i)) yes)
+
+pub words-impl-Join-for-Without-join-returns : needs.words-impl-Join-for-Without-join-returns-goal
+words-impl-Join-for-Without-join-returns known i small =
+    test_bit-bit_and known.args.a (2 ^ 32 - 1 - known.args.b) i
+    ∙ ap (λ c. test_bit known.args.a i && c) (turned_word known.args.b i known.ranges.b small)
+
+one_of : (a b i : ℕ) → test_bit (bit_xor a b) i ≡ xor (test_bit a i) (test_bit b i)
+one_of a b i = test_bit-bit_xor a b i ∙ by_cases (test_bit a i) (test_bit b i)
+  where
+    by_cases : (x y : Bool) → not (beq x y) ≡ cond y (not x) x
+    by_cases true true = refl
+    by_cases true false = refl
+    by_cases false true = refl
+    by_cases false false = refl
+
+pub words-impl-Join-for-Xor-join-returns : needs.words-impl-Join-for-Xor-join-returns-goal
+words-impl-Join-for-Xor-join-returns known i _ = one_of known.args.a known.args.b i
+
+pub words-impl-Join-for-Nand-join-returns : needs.words-impl-Join-for-Nand-join-returns-goal
+words-impl-Join-for-Nand-join-returns known i small =
+    let a = known.args.a in
+    let b = known.args.b in
+    turned_word (bit_and a b) i (omega only (bit_and-le_left a b, known.ranges.a)) small ∙ ap not (test_bit-bit_and a b i)
+
+pub words-impl-Join-for-Nor-join-returns : needs.words-impl-Join-for-Nor-join-returns-goal
+words-impl-Join-for-Nor-join-returns known i small =
+    let a = known.args.a in
+    let b = known.args.b in
+    turned_word (bit_or a b) i (bit_or-lt-two-pow 32 a b known.ranges.a known.ranges.b) small
+    ∙ ap not (test_bit-bit_or a b i)
+
+pub words-impl-Join-for-Xnor-join-returns : needs.words-impl-Join-for-Xnor-join-returns-goal
+words-impl-Join-for-Xnor-join-returns known i small =
+    let a = known.args.a in
+    let b = known.args.b in
+    turned_word (bit_xor a b) i (bit_xor-lt-two-pow 32 a b known.ranges.a known.ranges.b) small
+    ∙ ap not (one_of a b i)
+    ∙ by_cases (test_bit a i) (test_bit b i)
+  where
+    by_cases : (x y : Bool) → not (cond y (not x) x) ≡ cond y x (not x)
+    by_cases true true = refl
+    by_cases true false = refl
+    by_cases false true = refl
+    by_cases false false = refl

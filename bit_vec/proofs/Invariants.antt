@@ -1,0 +1,167 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.bit_vec.crate.given {𝓁} as asked_for
+use Rattle.core.specs.Traits.Hash as hash
+from Rattle.core.specs.Sequences.Array use StepsTo, indices
+from Rattle.core.specs.Traits.Iterator use Yields
+from Rattle.bit_vec.specs use digits, has, hashed
+use Rattle.bit_vec.specs.Bytes as bytes
+from Rattle.bit_vec.specs.Words use Written, bit, closed, opened, packed, table, tally
+from native.Bits use test_bit
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub words-fill : asked_for.words-fill-given
+words-fill = record {
+  loop-i = λ now. now.i ≤ length now.args.words.old × Written (λ _. now.bit) now.i now.args.words.old now.words.old;
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub words-flip : asked_for.words-flip-given
+words-flip = record {
+  loop-i = λ now.
+      now.i ≤ length now.args.words.old
+      × Written (λ i. not (bit now.args.words.old i)) now.i now.args.words.old now.words.old;
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub words-count_ones : asked_for.words-count_ones-given
+words-count_ones = record {
+  loop-i = λ now. now.i ≤ length now.words.now × now.sum ≡ tally (bit now.words.now) (32 * now.i) % 2 ^ 64;
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub words-is_all : asked_for.words-is_all-given
+words-is_all = record {
+  loop-i = λ now. now.i ≤ now.whole × ((i : ℕ) → i < 32 * now.i → bit now.words.now i ≡ true);
+  loop-i-measure = λ now. now.whole - now.i;
+}
+
+abbrev pub words-is_none : asked_for.words-is_none-given
+words-is_none = record {
+  loop-i = λ now. (i : ℕ) → i < 32 * now.i → bit now.words.now i ≡ false;
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+-- `low` picks the bits before `at` in the word at `i`, and `carry` has the bit that comes to its lowest place, or the new
+-- one at its own.
+abbrev pub words-open_at : asked_for.words-open_at-given
+words-open_at = record {
+  loop-i = λ now.
+      let old = bit now.args.words.old in
+      now.at < 32 * (now.i + 1)
+      × ((k : ℕ) → k < 32 → test_bit now.low k ≡ ltb (32 * now.i + k) now.at)
+      × ((k : ℕ) → k < 32
+        → test_bit now.carry k
+          ≡ cond (leb (32 * now.i) now.at) (eqb (32 * now.i + k) now.at && now.bit)
+              (eqb k 0 && opened old now.at now.bit (32 * now.i)))
+      × Written (opened old now.at now.bit) now.i now.args.words.old now.words.old;
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub words-close_at : asked_for.words-close_at-given
+words-close_at = record {
+  loop-i = λ now.
+      now.at < 32 * (now.i + 1)
+      × ((k : ℕ) → k < 32 → test_bit now.low k ≡ ltb (32 * now.i + k) now.at)
+      × Written (closed (bit now.args.words.old) now.at) now.i now.args.words.old now.words.old;
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub words-copy_bits : asked_for.words-copy_bits-given
+words-copy_bits = record {
+  loop-i = λ now.
+      let start = length now.args.onto.old in
+      now.i ≤ now.count × (length now.onto.old ≡ start + now.i)
+      × ((i : ℕ) → i < 32 * (start + now.i)
+        → bit now.onto.old i
+          ≡ cond (ltb i (32 * start)) (bit now.args.onto.old i) (bit now.words.now (now.from + (i - 32 * start))));
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+-- The words that were joined are the old ones just if no change was seen.
+abbrev pub words-join_with : (g : _) → asked_for.words-join_with-given g
+words-join_with g = record {
+  loop-i = λ now.
+      let old = now.args.words.old in
+      now.i ≤ now.whole
+      × Written (λ i. g.J-Join.on_bits (bit old i) (bit now.other.now i)) now.i old now.words.old
+      × ((k : ℕ) → now.i ≤ k → get_or now.words.old k 0 ≡ get_or old k 0)
+      × (now.changes ≡ 0 → now.words.old ≡ old)
+      × (now.words.old ≡ old → now.changes ≡ 0);
+  loop-i-measure = λ now. now.whole - now.i;
+}
+
+abbrev pub words-of_bytes : asked_for.words-of_bytes-given
+words-of_bytes = record {
+  loop-i = λ now.
+      now.i ≤ now.count × (length now.words ≡ now.i)
+      × ((i : ℕ) → i < 32 * now.i → bit now.words i ≡ bytes.bit now.bytes.now i);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub words-to_bytes : asked_for.words-to_bytes-given
+words-to_bytes = record {
+  loop-i = λ now.
+      now.i ≤ now.count
+      × (now.bytes ≡ table now.i λ j. packed (λ k. bit now.words.now (8 * j + (7 - k))) 8);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub impl-BitVec-4-eq_vec : asked_for.impl-BitVec-4-eq_vec-given
+impl-BitVec-4-eq_vec = record {
+  loop-i = λ now.
+      now.i ≤ length now.v.now × ((i : ℕ) → i < now.i → has now.self.now i ≡ has now.v.now i);
+  loop-i-measure = λ now. length now.v - now.i;
+}
+
+abbrev pub filling-impl-BitVec-from_fn : (g : _) → asked_for.filling-impl-BitVec-from_fn-given g
+filling-impl-BitVec-from_fn g = record {
+  loop-i = λ now.
+      now.i ≤ now.len × StepsTo g.F-FnMut.post now.args.f (indices 0 now.i) now.made now.f;
+  loop-i-measure = λ now. now.len - now.i;
+}
+
+abbrev pub filling-impl-BitVec-add_all : (g : _) → asked_for.filling-impl-BitVec-add_all-given g
+filling-impl-BitVec-add_all g = record {
+  loop-bits = λ now.
+      (added : List Bool)
+      × Yields g.I-Iterator.next_gives now.args.bits added now.bits
+      × (now.self.old ≡ now.args.self.old ++ added);
+}
+
+abbrev pub traits-impl-Ord-for-BitVec-cmp : asked_for.traits-impl-Ord-for-BitVec-cmp-given
+traits-impl-Ord-for-BitVec-cmp = record {
+  words = λ now. 32 * now.i ≤ now.least × ((i : ℕ) → i < 32 * now.i → has now.self.now i ≡ has now.other.now i);
+  words-measure = λ now. now.least - now.i;
+  bits = λ now. now.i ≤ now.least × ((i : ℕ) → i < now.i → has now.self.now i ≡ has now.other.now i);
+  bits-measure = λ now. now.least - now.i;
+}
+
+abbrev pub traits-impl-Hash-for-BitVec-hash : (g : _) → asked_for.traits-impl-Hash-for-BitVec-hash-given g
+traits-impl-Hash-for-BitVec-hash g = record {
+  loop-word = λ now.
+      hash.each (hash.unsigned 4) now.word-iterator (g.H-Hasher.state now.state.old)
+      ≡ hashed now.self.now (g.H-Hasher.state now.args.state.old);
+}
+
+abbrev pub traits-impl-BitVec-digits : asked_for.traits-impl-BitVec-digits-given
+traits-impl-BitVec-digits = record {
+  loop-i = λ now. now.i ≤ length now.self.now × now.text ≡ digits (take now.i now.self.now);
+  loop-i-measure = λ now. length now.self - now.i;
+}
+
+abbrev pub traits-impl-Debug-for-BitVec-fmt : asked_for.traits-impl-Debug-for-BitVec-fmt-given
+traits-impl-Debug-for-BitVec-fmt = record {
+  loop-i = λ now. now.i ≤ length now.self.now;
+  loop-i-measure = λ now. length now.self - now.i;
+}

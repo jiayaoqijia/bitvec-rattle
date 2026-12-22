@@ -1,0 +1,168 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How a vector's words and its bits belong together, as one fact `Kept`, and what it becomes after each operation.
+mod Words where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bit_vec.specs.Lemmas.Bits use
+    beyond, bit_at, bit_set, bits_has, bits_length, has_set, is_set, table_has, table_length
+from Rattle.bit_vec.specs use has
+from Rattle.bit_vec.specs.Words use bit, bits_of, needed, packed, words_of
+from native.Bits use test_bit, test_bit_def, two-pow-pos, zero-test_bit
+from native.Bool use eqb, ltb
+from native.List use ext_get_or, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length, length-set, set
+from native.Nat use div-add-mod, mod-eq_of_lt, mod-lt, mul-add-mod_self_left, pow-suc
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The words keep these bits.
+abbrev pub Kept : (words : List ℕ) (len : ℕ) (bits : List Bool) → Type 0
+Kept words len bits =
+    (length words ≡ needed len) × (length bits ≡ len) × ((i : ℕ) → bit words i ≡ has bits i)
+
+pub held : {words : List ℕ} {len : ℕ} {bits : List Bool}
+    → length words ≡ needed len
+    → ((i : ℕ) → len ≤ i → bit words i ≡ false)
+    → bits ≡ bits_of words len
+    → Kept words len bits
+held {words = words} {len = len} sized past is =
+    (sized, ap length is ∙ bits_length words len, λ i. sym (bits_has words len past i) ∙ ap (λ it. has it i) (sym is))
+
+pub past_of : {words : List ℕ} {len : ℕ} {bits : List Bool}
+    → Kept words len bits → (i : ℕ) → len ≤ i → bit words i ≡ false
+past_of {bits = bits} kept i over = kept.2 i ∙ beyond bits i (omega only (over, kept.1))
+
+pub is_of : {words : List ℕ} {len : ℕ} {bits : List Bool} → Kept words len bits → bits_of words len ≡ bits
+is_of {words = words} {len = len} {bits = bits} kept = is_set words len bits kept.1 λ i _. kept.2 i
+
+pub empty : (words : List ℕ) → words ≡ [] → Kept words 0 []
+empty words is = (ap length is, refl, λ i. ap (λ it. bit it i) is ∙ zero-test_bit (i % 32))
+
+-- The first `len` bits are right, and the others were cut off.
+pub cut_to : {words : List ℕ} {len : ℕ} {bits : List Bool} (f : ℕ → Bool)
+    → length words ≡ needed len → length bits ≡ len
+    → ((i : ℕ) → bit words i ≡ (ltb i len && f i))
+    → ((i : ℕ) → i < len → f i ≡ has bits i)
+    → Kept words len bits
+cut_to {words = words} {len = len} {bits = bits} f size long each same =
+    (size, long, λ i.
+      let cases : (i < len) ⊎ (len ≤ i) = omega in
+      elim cases [
+        | inl below ↦
+            let yes : ltb i len ≡ true = grind only (below) in
+            each i ∙ ap (λ b. b && f i) yes ∙ same i below
+        | inr past ↦
+            let no : ltb i len ≡ false = grind only (past) in
+            each i ∙ ap (λ b. b && f i) no ∙ sym (beyond bits i (omega only (past, long)))
+      ])
+
+-- What a vector's words are below, after they were read.
+pub below : {words read : List ℕ} {space : ℕ} (j : ℕ) → 0 < space → read ≡ words
+    → ((index item : ℕ) → get_elem? read index ≡ some item → item < space)
+    → get_or words j 0 < space
+below {words = words} {read = read} j some_space same each =
+    let cases : (j < length read) ⊎ (length read ≤ j) = omega in
+    let moved_to : get_or words j 0 ≡ get_or read j 0 = ap (λ it. get_or it j 0) (sym same) in
+    elim cases [
+      | inl inside ↦
+          let fits = each j (get_or read j 0) (get_elem?-eq-get_or read 0 inside) in omega only (fits, moved_to)
+      | inr past ↦ let none = get_or-eq_default read 0 past in omega only (none, some_space, moved_to)
+    ]
+
+-- ---- One bit
+
+pub one_written : {words new : List ℕ} {len : ℕ} {bits : List Bool} (at : ℕ) (b : Bool) (w : ℕ)
+    → Kept words len bits → at < len
+    → new ≡ set words (at / 32) w
+    → ((k : ℕ) → k < 32 → test_bit w k ≡ cond (eqb k (at % 32)) b (test_bit (get_or words (at / 32) 0) k))
+    → Kept new len (set bits at b)
+one_written {words = words} {new = new} {len = len} {bits = bits} at b w kept inside_set is wrote =
+    (ap length is ∙ length-set words (at / 32) w ∙ kept.0, length-set bits at b ∙ kept.1, λ i.
+      let here : at / 32 < length words = omega only (inside_set, kept.0) in
+      let room : at < length bits = omega only (inside_set, kept.1) in
+      ap (λ it. bit it i) is
+      ∙ bit_set words (at / 32) w i here
+      ∙ turn i
+      ∙ ap (cond (eqb i at) b) (kept.2 i)
+      ∙ sym (has_set bits at b i room))
+  where
+    turn : (i : ℕ) → cond (eqb (i / 32) (at / 32)) (test_bit w (i % 32)) (bit words i) ≡ cond (eqb i at) b (bit words i)
+    turn i =
+        let cases : (i / 32 ≡ at / 32) ⊎ (i / 32 ≡ at / 32 → ⊥) = omega in
+        elim cases [
+          | inl same ↦
+              let yes_word : eqb (i / 32) (at / 32) ≡ true = grind only (same) in
+              let place : eqb (i % 32) (at % 32) ≡ eqb i at = grind only (same) in
+              ap (λ c. cond c (test_bit w (i % 32)) (bit words i)) yes_word
+              ∙ wrote (i % 32) omega
+              ∙ ap (λ c. cond c b (test_bit (get_or words (at / 32) 0) (i % 32))) place
+              ∙ ap (λ j. cond (eqb i at) b (test_bit (get_or words j 0) (i % 32))) (sym same)
+          | inr other ↦
+              let no_word : eqb (i / 32) (at / 32) ≡ false = grind only (other) in
+              let no_number : eqb i at ≡ false = grind only (other) in
+              ap (λ c. cond c (test_bit w (i % 32)) (bit words i)) no_word
+              ∙ ap (λ c. cond c b (bit words i)) (sym no_number)
+        ]
+
+-- ---- The words from the bits
+
+top_digit : (w count : ℕ) → w % 2 ^ suc count ≡ w % 2 ^ count + 2 ^ count * (w / 2 ^ count % 2)
+top_digit w count =
+    let m = 2 ^ count in
+    let q = w / m in
+    let r = w % m in
+    let d = q % 2 in
+    let double : 2 ^ suc count ≡ m * 2 = pow-suc 2 count in
+    let low : r < m = mod-lt w (two-pow-pos count) in
+    let split : w ≡ m * q + r = sym (div-add-mod w m) in
+    let halves : q ≡ 2 * (q / 2) + d = sym (div-add-mod q 2) in
+    let bit_small : d < 2 = omega in
+    let parts : w ≡ m * 2 * (q / 2) + (r + m * d) = split ∙ by_halves m q r (q / 2) d halves in
+    let small : r + m * d < m * 2 = fits m r d low bit_small in
+    ap (λ n. w % n) double
+    ∙ ap (λ n. n % (m * 2)) parts
+    ∙ mul-add-mod_self_left (m * 2) (q / 2) (r + m * d)
+    ∙ mod-eq_of_lt small
+  where
+    by_halves : (m q r h d : ℕ) → q ≡ 2 * h + d → m * q + r ≡ m * 2 * h + (r + m * d)
+    by_halves m q r h d is = ap (λ x. m * x + r) is ∙ omega
+
+    fits : (m r d : ℕ) → r < m → d < 2 → r + m * d < m * 2
+    fits _ _ zero low _ = omega low
+    fits _ _ (suc zero) low _ = omega low
+    fits _ _ (suc (suc _)) _ never = absurd (omega never)
+
+pub packed_is : (f : ℕ → Bool) (w count : ℕ) → ((k : ℕ) → k < count → f k ≡ test_bit w k) → packed f count ≡ w % 2 ^ count
+packed_is _ w zero _ = omega
+packed_is f w (suc count) same =
+    let rest = packed_is f w count λ k below. same k omega in
+    let last : f count ≡ eqb (w / 2 ^ count % 2) 1 = same count omega ∙ test_bit_def w count in
+    let digit : w % 2 ^ suc count ≡ w % 2 ^ count + 2 ^ count * (w / 2 ^ count % 2) = top_digit w count in
+    ap (λ n. n + cond (f count) (2 ^ count) 0) rest
+    ∙ ap (λ b. w % 2 ^ count + cond b (2 ^ count) 0) last
+    ∙ ap (λ n. w % 2 ^ count + n) (go (w / 2 ^ count % 2) omega)
+    ∙ sym digit
+  where
+    go : (d : ℕ) → d < 2 → cond (eqb d 1) (2 ^ count) 0 ≡ 2 ^ count * d
+    go zero _ = omega
+    go (suc zero) _ = omega
+    go (suc (suc _)) never = absurd omega
+
+pub words_from : {words : List ℕ} {len : ℕ} {bits : List Bool}
+    → Kept words len bits
+    → ((j : ℕ) → get_or words j 0 < 2 ^ 32)
+    → words_of bits ≡ words
+unfolding words_of
+words_from {words = words} {len = len} {bits = bits} kept small =
+    let size : needed (length bits) ≡ length words = ap needed kept.1 ∙ sym kept.0 in
+    let word : ℕ → ℕ = λ j. packed (λ i. has bits (32 * j + i)) 32 in
+    ext_get_or 0 _ _ (table_length (needed (length bits)) word ∙ size) λ j below.
+      let here : j < needed (length bits) = omega only (below, table_length (needed (length bits)) word) in
+      table_has (needed (length bits)) word 0 j here
+      ∙ packed_is (λ i. has bits (32 * j + i)) (get_or words j 0) 32 (λ k low.
+          sym (kept.2 (32 * j + k)) ∙ bit_at words j k low)
+      ∙ mod-eq_of_lt (small j)

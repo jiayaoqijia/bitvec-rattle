@@ -1,0 +1,140 @@
+-- Copyright 2026 The bitvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The digits of a word: reading one, and writing one with a mask.
+from RattleGenerated.Prelude use ThisTarget
+mod Order ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bitvec.crate.needs use
+    order-impl-BitStore-for-u8-digit-returns-goal, order-impl-BitStore-for-u8-with_digit-returns-goal,
+    order-impl-BitStore-for-u32-digit-returns-goal, order-impl-BitStore-for-u32-with_digit-returns-goal,
+    order-impl-BitStore-for-u16-digit-returns-goal, order-impl-BitStore-for-u16-with_digit-returns-goal, order-impl-BitStore-for-u64-digit-returns-goal, order-impl-BitStore-for-u64-with_digit-returns-goal, order-impl-BitStore-for-usize-digit-returns-goal, order-impl-BitStore-for-usize-with_digit-returns-goal
+from Rattle.bitvec.crate.proofs.Views use read_bit
+from native.Bits use bit_not, bit_not_of_lt, test_bit, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or,
+    test_bit-two-pow, two-pow-lt-two-pow
+from native.Nat use mod-eq_of_lt, one-mul
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from RattleGenerated.Prelude use inl, inr
+
+pub mask_is : (w p : ℕ) → p < w → (1 * 2 ^ p) % 2 ^ w ≡ 2 ^ p
+mask_is w p small = ap (λ x. x % 2 ^ w) (one-mul (2 ^ p)) ∙ mod-eq_of_lt (two-pow-lt-two-pow p w small)
+
+pub or_digit : (x p q : ℕ) → test_bit (bit_or x (2 ^ p)) q ≡ cond (eqb q p) true (test_bit x q)
+or_digit x p q = test_bit-bit_or x (2 ^ p) q ∙ ap (λ c. test_bit x q || c) (test_bit-two-pow p q) ∙ by (eqb q p) (test_bit x q)
+  where
+    by : (c d : Bool) → (d || c) ≡ cond c true d
+    by true true = refl
+    by true false = refl
+    by false true = refl
+    by false false = refl
+
+pub and_digit : (w x p q : ℕ) → p < w → q < w
+    → test_bit (bit_and x (2 ^ w - 1 - 2 ^ p)) q ≡ cond (eqb q p) false (test_bit x q)
+and_digit w x p q small below =
+    let flip : 2 ^ w - 1 - 2 ^ p ≡ bit_not w (2 ^ p) = sym (bit_not_of_lt w (2 ^ p) (two-pow-lt-two-pow p w small)) in
+    let inside : ltb q w ≡ true = grind only (below) in
+    ap (λ m. test_bit (bit_and x m) q) flip
+    ∙ test_bit-bit_and x (bit_not w (2 ^ p)) q
+    ∙ ap (λ c. test_bit x q && c) (test_bit-bit_not w (2 ^ p) q ∙ ap (λ c. c && not (test_bit (2 ^ p) q)) inside
+        ∙ ap not (test_bit-two-pow p q))
+    ∙ by (eqb q p) (test_bit x q)
+  where
+    by : (c d : Bool) → (d && (true && not c)) ≡ cond c false d
+    by true true = refl
+    by true false = refl
+    by false true = refl
+    by false false = refl
+
+pub order-impl-BitStore-for-u8-digit-returns {𝓁} : order-impl-BitStore-for-u8-digit-returns-goal {𝓁}
+order-impl-BitStore-for-u8-digit-returns known = read_bit known.args.self known.args.p
+
+pub order-impl-BitStore-for-u32-digit-returns {𝓁} : order-impl-BitStore-for-u32-digit-returns-goal {𝓁}
+order-impl-BitStore-for-u32-digit-returns known = read_bit known.args.self known.args.p
+
+pub order-impl-BitStore-for-u8-with_digit-returns {𝓁} : order-impl-BitStore-for-u8-with_digit-returns-goal {𝓁}
+order-impl-BitStore-for-u8-with_digit-returns known q below =
+    let x = known.args.self in
+    let p = known.args.p in
+    let m : known.mask.result ≡ 2 ^ p = known.mask.is ∙ mask_is 8 p known.requires in
+    elim known.if-b.branch [
+      | inl way ↦
+          ap (λ v. test_bit v q) (way.value-is ∙ ap (bit_or x) m) ∙ or_digit x p q
+          ∙ ap (λ c. cond (eqb q p) c (test_bit x q)) (sym way.if-b.is)
+      | inr way ↦
+          ap (λ v. test_bit v q) (way.value-is ∙ ap (λ k. bit_and x (2 ^ 8 - 1 - k)) m) ∙ and_digit 8 x p q known.requires below
+          ∙ ap (λ c. cond (eqb q p) c (test_bit x q)) (sym way.if-b.is)
+    ]
+
+pub order-impl-BitStore-for-u32-with_digit-returns {𝓁} : order-impl-BitStore-for-u32-with_digit-returns-goal {𝓁}
+order-impl-BitStore-for-u32-with_digit-returns known q below =
+    let x = known.args.self in
+    let p = known.args.p in
+    let m : known.mask.result ≡ 2 ^ p = known.mask.is ∙ mask_is 32 p known.requires in
+    elim known.if-b.branch [
+      | inl way ↦
+          ap (λ v. test_bit v q) (way.value-is ∙ ap (bit_or x) m) ∙ or_digit x p q
+          ∙ ap (λ c. cond (eqb q p) c (test_bit x q)) (sym way.if-b.is)
+      | inr way ↦
+          ap (λ v. test_bit v q) (way.value-is ∙ ap (λ k. bit_and x (2 ^ 32 - 1 - k)) m) ∙ and_digit 32 x p q known.requires below
+          ∙ ap (λ c. cond (eqb q p) c (test_bit x q)) (sym way.if-b.is)
+    ]
+
+pub order-impl-BitStore-for-u16-digit-returns {𝓁} : order-impl-BitStore-for-u16-digit-returns-goal {𝓁}
+order-impl-BitStore-for-u16-digit-returns known = read_bit known.args.self known.args.p
+
+
+pub order-impl-BitStore-for-u16-with_digit-returns {𝓁} : order-impl-BitStore-for-u16-with_digit-returns-goal {𝓁}
+order-impl-BitStore-for-u16-with_digit-returns known q below =
+    let x = known.args.self in
+    let p = known.args.p in
+    let m : known.mask.result ≡ 2 ^ p = known.mask.is ∙ mask_is 16 p known.requires in
+    elim known.if-b.branch [
+      | inl way ↦
+          ap (λ v. test_bit v q) (way.value-is ∙ ap (bit_or x) m) ∙ or_digit x p q
+          ∙ ap (λ c. cond (eqb q p) c (test_bit x q)) (sym way.if-b.is)
+      | inr way ↦
+          ap (λ v. test_bit v q) (way.value-is ∙ ap (λ k. bit_and x (2 ^ 16 - 1 - k)) m) ∙ and_digit 16 x p q known.requires below
+          ∙ ap (λ c. cond (eqb q p) c (test_bit x q)) (sym way.if-b.is)
+    ]
+
+
+pub order-impl-BitStore-for-u64-digit-returns {𝓁} : order-impl-BitStore-for-u64-digit-returns-goal {𝓁}
+order-impl-BitStore-for-u64-digit-returns known = read_bit known.args.self known.args.p
+
+
+pub order-impl-BitStore-for-u64-with_digit-returns {𝓁} : order-impl-BitStore-for-u64-with_digit-returns-goal {𝓁}
+order-impl-BitStore-for-u64-with_digit-returns known q below =
+    let x = known.args.self in
+    let p = known.args.p in
+    let m : known.mask.result ≡ 2 ^ p = known.mask.is ∙ mask_is 64 p known.requires in
+    elim known.if-b.branch [
+      | inl way ↦
+          ap (λ v. test_bit v q) (way.value-is ∙ ap (bit_or x) m) ∙ or_digit x p q
+          ∙ ap (λ c. cond (eqb q p) c (test_bit x q)) (sym way.if-b.is)
+      | inr way ↦
+          ap (λ v. test_bit v q) (way.value-is ∙ ap (λ k. bit_and x (2 ^ 64 - 1 - k)) m) ∙ and_digit 64 x p q known.requires below
+          ∙ ap (λ c. cond (eqb q p) c (test_bit x q)) (sym way.if-b.is)
+    ]
+
+
+pub order-impl-BitStore-for-usize-digit-returns {𝓁} : order-impl-BitStore-for-usize-digit-returns-goal {𝓁}
+order-impl-BitStore-for-usize-digit-returns known = read_bit known.args.self known.args.p
+
+
+pub order-impl-BitStore-for-usize-with_digit-returns {𝓁} : order-impl-BitStore-for-usize-with_digit-returns-goal {𝓁}
+order-impl-BitStore-for-usize-with_digit-returns known q below =
+    let x = known.args.self in
+    let p = known.args.p in
+    let m : known.mask.result ≡ 2 ^ p = known.mask.is ∙ ap (λ n. 1 * 2 ^ p % n) known.wide_words.address_space ∙ mask_is 64 p known.requires in
+    elim known.if-b.branch [
+      | inl way ↦
+          ap (λ v. test_bit v q) (way.value-is ∙ ap (bit_or x) m) ∙ or_digit x p q
+          ∙ ap (λ c. cond (eqb q p) c (test_bit x q)) (sym way.if-b.is)
+      | inr way ↦
+          ap (λ v. test_bit v q) (way.value-is ∙ ap (λ k. bit_and x (k - 1 - known.mask.result)) known.wide_words.address_space ∙ ap (λ k. bit_and x (2 ^ 64 - 1 - k)) m) ∙ and_digit 64 x p q known.requires below
+          ∙ ap (λ c. cond (eqb q p) c (test_bit x q)) (sym way.if-b.is)
+    ]
+

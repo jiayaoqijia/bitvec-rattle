@@ -1,0 +1,204 @@
+// Copyright 2026 The bitvec-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The crate's two traits for memory as bits: `BitStore`, the kinds of words, and `BitOrder`, the order of the bits
+//! in a word. Bit `i` of a word of `width` bits is its digit `place width i`, which is the one law of an order.
+
+/// A kind of word: its width, and its digits, the lowest one 0.
+pub trait BitStore: Copy {
+    ghost width: { ℕ };
+    ghost digit_of: { Self → ℕ → Bool };
+    ghost wide: { (0 < width) × (width ≤ 64) };
+
+    fn width() -> usize
+        ensures { result ≡ width };
+
+    /// The digit `p` of the word.
+    fn digit(self, p: usize) -> bool
+        requires { p < width }
+        ensures { result ≡ digit_of self p };
+
+    /// The word with digit `p` set to `b`, and its other digits as they were.
+    fn with_digit(self, p: usize, b: bool) -> Self
+        requires { p < width }
+        ensures { (q : ℕ) → q < width → digit_of result q ≡ cond (eqb q p) b (digit_of self q) };
+}
+
+/// An order of the bits in a word: bit `i` is the digit `place width i`, and no two bits share one.
+pub trait BitOrder: Copy {
+    ghost place: { ℕ → ℕ → ℕ };
+    ghost law: { (w i j : ℕ) → i < w → j < w → (place w i < w) × (place w i ≡ place w j → i ≡ j) };
+
+    fn at(width: usize, i: usize) -> usize
+        requires { i < width }
+        ensures { result ≡ place width i };
+
+    /// Whether the first of some bits that lie side by side in a word is the highest digit of the number they make:
+    /// what `load` and `store` go by, as the crate's `BitField` does for `Lsb0` (no) and `Msb0` (yes).
+    ghost msb_first: { Bool };
+
+    fn msb_first() -> bool
+        ensures { result ≡ msb_first };
+}
+
+/// The first bit is the lowest digit, as in `bit-vec` and the crate's default.
+#[derive(Clone, Copy)]
+pub struct Lsb0;
+
+/// The first bit is the highest digit, as in most formats of bytes on a wire.
+#[derive(Clone, Copy)]
+pub struct Msb0;
+
+impl BitOrder for Lsb0 {
+    ghost place = { λ _ i. i };
+    ghost msb_first = { false };
+
+    #[inline(always)]
+    #[never_panics]
+    fn msb_first() -> bool {
+        false
+    }
+
+    #[inline(always)]
+    #[never_panics]
+    fn at(_width: usize, i: usize) -> usize {
+        i
+    }
+}
+
+impl BitOrder for Msb0 {
+    ghost place = { λ w i. w - 1 - i };
+    ghost msb_first = { true };
+
+    #[inline(always)]
+    #[never_panics]
+    fn msb_first() -> bool {
+        true
+    }
+
+    #[inline(always)]
+    #[never_panics]
+    fn at(width: usize, i: usize) -> usize {
+        width - 1 - i
+    }
+}
+
+impl BitStore for u8 {
+    ghost width = { 8 };
+    ghost digit_of = { λ x p. specs.test_bit x p };
+
+    #[inline(always)]
+    #[never_panics]
+    fn width() -> usize {
+        8
+    }
+
+    #[inline(always)]
+    #[never_panics]
+    fn digit(self, p: usize) -> bool {
+        (self >> p) & 1 == 1
+    }
+
+    #[inline(always)]
+    #[never_panics]
+    fn with_digit(self, p: usize, b: bool) -> u8 {
+        let mask: u8 = 1 << p;
+        if b { self | mask } else { self & !mask }
+    }
+}
+
+impl BitStore for u32 {
+    ghost width = { 32 };
+    ghost digit_of = { λ x p. specs.test_bit x p };
+
+    #[inline(always)]
+    #[never_panics]
+    fn width() -> usize {
+        32
+    }
+
+    #[inline(always)]
+    #[never_panics]
+    fn digit(self, p: usize) -> bool {
+        (self >> p) & 1 == 1
+    }
+
+    #[inline(always)]
+    #[never_panics]
+    fn with_digit(self, p: usize, b: bool) -> u32 {
+        let mask: u32 = 1 << p;
+        if b { self | mask } else { self & !mask }
+    }
+}
+
+impl BitStore for u16 {
+    ghost width = { 16 };
+    ghost digit_of = { λ x p. specs.test_bit x p };
+
+    #[inline(always)]
+    #[never_panics]
+    fn width() -> usize {
+        16
+    }
+
+    #[inline(always)]
+    #[never_panics]
+    fn digit(self, p: usize) -> bool {
+        (self >> p) & 1 == 1
+    }
+
+    #[inline(always)]
+    #[never_panics]
+    fn with_digit(self, p: usize, b: bool) -> u16 {
+        let mask: u16 = 1 << p;
+        if b { self | mask } else { self & !mask }
+    }
+}
+
+impl BitStore for u64 {
+    ghost width = { 64 };
+    ghost digit_of = { λ x p. specs.test_bit x p };
+
+    #[inline(always)]
+    #[never_panics]
+    fn width() -> usize {
+        64
+    }
+
+    #[inline(always)]
+    #[never_panics]
+    fn digit(self, p: usize) -> bool {
+        (self >> p) & 1 == 1
+    }
+
+    #[inline(always)]
+    #[never_panics]
+    fn with_digit(self, p: usize, b: bool) -> u64 {
+        let mask: u64 = 1 << p;
+        if b { self | mask } else { self & !mask }
+    }
+}
+
+impl BitStore for usize {
+    ghost width = { 64 };
+    ghost digit_of = { λ x p. specs.test_bit x p };
+
+    #[inline(always)]
+    #[never_panics]
+    fn width() -> usize {
+        64
+    }
+
+    #[inline(always)]
+    #[never_panics]
+    fn digit(self, p: usize) -> bool {
+        (self >> p) & 1 == 1
+    }
+
+    #[inline(always)]
+    #[never_panics]
+    fn with_digit(self, p: usize, b: bool) -> usize {
+        let mask: usize = 1 << p;
+        if b { self | mask } else { self & !mask }
+    }
+}

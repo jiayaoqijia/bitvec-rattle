@@ -1,0 +1,327 @@
+-- Copyright 2026 The bit-vec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The goals of the methods that do something to all bits.
+from RattleGenerated.Prelude use ThisTarget
+mod Whole {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.bit_vec.crate.needs {𝓁} as needs
+from Rattle.bit_vec.crate.proofs.Vectors {𝓁} use checked
+from Rattle.bit_vec.crate.proofs.Words use Kept, below, cut_to, held, is_of, words_from
+use Rattle.bit_vec.specs.Bytes as bytes
+from Rattle.bit_vec.specs.Lemmas.Bits use has_joined, has_map, has_replicate, length_joined, same_list
+from Rattle.bit_vec.specs.Lemmas.Order use agree, equal_itself, same_bits
+from Rattle.bit_vec.specs use equal, every, has, joined, ones, zeros
+use Rattle.bit_vec.specs as specs
+from Rattle.bit_vec.specs.Words use Written, bit, bits_of, needed, packed, table, tally, words_of
+from native.Bits use test_bit, zero-test_bit
+from native.Bool use ltb
+from native.List use get_elem?, get_or-eq_default, length, length-map, length-replicate
+from native.Nat use mod-eq_of_lt
+from std.Bool use Bool, beq, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- From bytes and to them
+
+pub impl-BitVec-from_bytes-invariant_of-result : needs.impl-BitVec-from_bytes-invariant_of-result-goal
+impl-BitVec-from_bytes-invariant_of-result known =
+    let all = known.args.bytes.now in
+    let size = checked (sym known.target-width ∙ known.wide_words.address_space) known.checked_mul.ensures.value
+            known.expect-nbits.ensures.value in
+    record {
+      sized = known.of_bytes.ensures.size ∙ known.words_for.ensures.value;
+      past = λ i over.
+          known.of_bytes.ensures.bits i
+          ∙ ap (λ x. test_bit x (7 - i % 8)) (get_or-eq_default all 0 (omega only (over, size.1, known.len.ensures.value)))
+          ∙ zero-test_bit (7 - i % 8);
+    }
+
+pub impl-BitVec-from_bytes-returns : needs.impl-BitVec-from_bytes-returns-goal
+unfolding bits_of bytes.to_bits
+impl-BitVec-from_bytes-returns known =
+    let all = known.args.bytes.now in
+    let size = checked (sym known.target-width ∙ known.wide_words.address_space) known.checked_mul.ensures.value
+            known.expect-nbits.ensures.value in
+    let same : known.expect-nbits.result ≡ 8 * length all = omega only (size.1, known.len.ensures.value) in
+    λ k. table (same k) λ i. known.of_bytes.ensures.bits i k
+
+pub impl-BitVec-4-to_bytes-returns : needs.impl-BitVec-4-to_bytes-returns-goal
+unfolding bytes.of_bits
+impl-BitVec-4-to_bytes-returns known =
+    let bits = known.args.self.now in
+    let n = known.fields_of-self.nbits in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let each : (i : ℕ) → bit known.deref.result.now i ≡ has bits i = λ i.
+            ap (λ it. bit it i) known.deref.ensures.value ∙ kept.2 i in
+    let count : n / 8 + cond (ltb 0 (n % 8)) 1 0 ≡ (length bits + 7) / 8 = grind only (kept.1) in
+    known.to_bytes.ensures.value
+    ∙ (λ k. table (count k) λ j. packed (λ m. each (8 * j + (7 - m)) k) 8)
+
+pub impl-BitVec-4-storage-returns : needs.impl-BitVec-4-storage-returns-goal
+impl-BitVec-4-storage-returns known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    known.deref.ensures.value
+    ∙ sym (words_from kept λ j. below j omega known.deref.ensures.value λ index item is.
+      known.deref.range-items index item is)
+
+-- ---- All set, all cleared, all flipped
+
+-- What the loop wrote, up to the end.
+wrote_all : {f : ℕ → Bool} {words old written read : List ℕ} {len : ℕ}
+    → length words ≡ needed len → old ≡ words → Written f (length old) old written → read ≡ written
+    → (length read ≡ needed len) × ((i : ℕ) → i < len → bit read i ≡ f i)
+wrote_all {f = f} {old = old} {len = len} size before (keeps, wrote) after =
+    (omega only (ap length after, keeps, ap length before, size), λ i low.
+      let yes : ltb i (32 * length old) ≡ true =
+              grind only (let e : i < 32 * length old = omega only (low, ap length before, size) in e) in
+      ap (λ it. bit it i) after ∙ wrote i ∙ ap (λ c. cond c (f i) (bit old i)) yes)
+
+pub impl-BitVec-4-fill-returns : needs.impl-BitVec-4-fill-returns-goal
+impl-BitVec-4-fill-returns known =
+    let bits = known.args.self.old in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let done = wrote_all kept.0 known.deref_mut.ensures.before known.fill.ensures.value
+            (known.deref_mut-2.ensures.before ∙ sym known.deref_mut.ensures.after) in
+    let new = sym known.deref_mut-2.ensures.after in
+    let cut = known.cut.ensures.value in
+    known.end-self
+    ∙ is_of (cut_to (bit known.deref_mut-2.result.old)
+      (omega only (ap length new, cut.0, done.0))
+      (length-replicate (length bits) known.args.bit ∙ kept.1)
+      (λ i. ap (λ it. bit it i) new ∙ cut.1 i)
+      λ i low. done.1 i low ∙ sym (has_replicate (length bits) known.args.bit i (omega only (low, kept.1))))
+
+pub impl-BitVec-4-negate-returns : needs.impl-BitVec-4-negate-returns-goal
+impl-BitVec-4-negate-returns known =
+    let bits = known.args.self.old in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let before = known.deref_mut.ensures.before in
+    let done = wrote_all kept.0 before known.flip.ensures.value
+            (known.deref_mut-2.ensures.before ∙ sym known.deref_mut.ensures.after) in
+    let new = sym known.deref_mut-2.ensures.after in
+    let cut = known.cut.ensures.value in
+    known.end-self
+    ∙ is_of (cut_to (bit known.deref_mut-2.result.old)
+      (omega only (ap length new, cut.0, done.0))
+      (length-map bits not ∙ kept.1)
+      (λ i. ap (λ it. bit it i) new ∙ cut.1 i)
+      λ i low.
+        done.1 i low
+        ∙ ap (λ it. not (bit it i)) before
+        ∙ ap not (kept.2 i)
+        ∙ sym (has_map not bits i (omega only (low, kept.1))))
+
+-- ---- All, none, and how many
+
+every_yes : (bits : List Bool) → ((i : ℕ) → i < length bits → has bits i ≡ true) → every bits ≡ true
+every_yes [] _ = refl
+every_yes (_ ∷ rest) each =
+    ap (λ b. b && every rest) (each 0 omega) ∙ every_yes rest λ i low. each (suc i) (omega only (low))
+
+every_one : (bits : List Bool) → every bits ≡ true → (i : ℕ) → i < length bits → has bits i ≡ true
+every_one [] _ _ never = absurd (omega only (never))
+every_one (true ∷ _) _ zero _ = refl
+every_one (true ∷ rest) all (suc i) low = every_one rest all i (omega only (low))
+every_one (false ∷ _) never _ _ = absurd (grind only (never))
+
+none_there : (bits : List Bool) → ((i : ℕ) → has bits i ≡ false) → not (specs.some bits) ≡ true
+none_there [] _ = refl
+none_there (_ ∷ rest) each = ap (λ b. not (b || specs.some rest)) (each 0) ∙ none_there rest λ i. each (suc i)
+
+none_one : (bits : List Bool) → not (specs.some bits) ≡ true → (i : ℕ) → has bits i ≡ false
+none_one [] _ _ = refl
+none_one (false ∷ _) _ zero = refl
+none_one (false ∷ rest) none (suc i) = none_one rest none i
+none_one (true ∷ _) never _ = absurd (grind only (never))
+
+pub impl-BitVec-4-all-returns : needs.impl-BitVec-4-all-returns-goal
+impl-BitVec-4-all-returns known =
+    let bits = known.args.self.now in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let each : (i : ℕ) → bit known.deref.result.now i ≡ has bits i = λ i.
+            ap (λ it. bit it i) known.deref.ensures.value ∙ kept.2 i in
+    agree known.is_all.result (every bits)
+      (λ is. every_yes bits λ i low. sym (each i) ∙ known.is_all.ensures.yes is i (omega only (low, kept.1)))
+      λ is. known.is_all.ensures.no λ i low. each i ∙ every_one bits is i (omega only (low, kept.1))
+
+pub impl-BitVec-4-none-returns : needs.impl-BitVec-4-none-returns-goal
+impl-BitVec-4-none-returns known =
+    let bits = known.args.self.now in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let each : (i : ℕ) → bit known.deref.result.now i ≡ has bits i = λ i.
+            ap (λ it. bit it i) known.deref.ensures.value ∙ kept.2 i in
+    agree known.is_none.result (not (specs.some bits))
+      (λ is. none_there bits λ i. sym (each i) ∙ known.is_none.ensures.yes is i)
+      λ is. known.is_none.ensures.no λ i. each i ∙ none_one bits is i
+
+tally_same : (f g : ℕ → Bool) (n : ℕ) → ((i : ℕ) → f i ≡ g i) → tally f n ≡ tally g n
+tally_same _ _ zero _ = refl
+tally_same f g (suc n) same = λ k. tally_same f g n same k + cond (same n k) 1 0
+
+tally_first : (f : ℕ → Bool) (n : ℕ) → tally f (suc n) ≡ cond (f 0) 1 0 + tally (λ i. f (suc i)) n
+tally_first f zero = omega
+tally_first f (suc n) = ap (λ t. t + cond (f (suc n)) 1 0) (tally_first f n) ∙ omega
+
+tally_ones : (bits : List Bool) (n : ℕ) → length bits ≤ n → tally (has bits) n ≡ ones bits
+tally_ones [] zero _ = refl
+tally_ones [] (suc n) _ = ap (λ t. t + 0) (tally_ones [] n omega)
+tally_ones (_ ∷ _) zero never = absurd (omega only (never))
+tally_ones (b ∷ bits) (suc n) fits =
+    tally_first (has (b ∷ bits)) n ∙ ap (λ t. cond b 1 0 + t) (tally_ones bits n (omega only (fits)))
+
+ones_zeros : (bits : List Bool) → ones bits + zeros bits ≡ length bits
+ones_zeros [] = refl
+ones_zeros (true ∷ bits) = let rest = ones_zeros bits in omega only (rest)
+ones_zeros (false ∷ bits) = let rest = ones_zeros bits in omega only (rest)
+
+pub impl-BitVec-4-count_ones-returns : needs.impl-BitVec-4-count_ones-returns-goal
+impl-BitVec-4-count_ones-returns known =
+    let bits = known.args.self.now in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let words = known.deref.result.now in
+    let size = ap length known.deref.ensures.value ∙ kept.0 in
+    let all : tally (bit words) (32 * length words) ≡ ones bits =
+            tally_same (bit words) (has bits) (32 * length words)
+              (λ i. ap (λ it. bit it i) known.deref.ensures.value ∙ kept.2 i)
+            ∙ tally_ones bits (32 * length words) (omega only (size, kept.1)) in
+    let few : ones bits < 2 ^ 64 =
+            omega only
+              (ones_zeros bits, kept.1, known.ranges-fields_of-self.self-nbits, known.wide_words.address_space) in
+    known.count_ones.ensures.value ∙ ap (λ n. n % 2 ^ 64) all ∙ mod-eq_of_lt few
+
+pub impl-BitVec-4-count_zeros-overflow_sub-result : needs.impl-BitVec-4-count_zeros-overflow_sub-result-goal
+impl-BitVec-4-count_zeros-overflow_sub-result known =
+    omega only (ones_zeros known.args.self.now, known.len.ensures.value, known.count_ones.ensures.value)
+
+pub impl-BitVec-4-count_zeros-returns : needs.impl-BitVec-4-count_zeros-returns-goal
+impl-BitVec-4-count_zeros-returns known =
+    omega only (ones_zeros known.args.self.now, known.len.ensures.value, known.count_ones.ensures.value)
+
+-- ---- Beside a slice
+
+both_same : (a b : Bool) → beq a b ≡ true → a ≡ b
+both_same true true _ = refl
+both_same true false never = absurd (grind only (never))
+both_same false true never = absurd (grind only (never))
+both_same false false _ = refl
+
+pub both_other : (a : Bool) → beq a a ≡ false → ⊥
+both_other true never = grind only (never)
+both_other false never = grind only (never)
+
+got_bit : (bits : List Bool) (i : ℕ) (b : Bool) → get_elem? bits i ≡ some b → has bits i ≡ b
+got_bit [] _ _ never = absurd (grind only (never))
+got_bit (_ ∷ _) zero _ is = grind only (is)
+got_bit (_ ∷ bits) (suc i) b is = got_bit bits i b is
+
+pub impl-BitVec-4-eq_vec-loop-i-preserved : needs.impl-BitVec-4-eq_vec-loop-i-preserved-goal
+impl-BitVec-4-eq_vec-loop-i-preserved known =
+    let it = known.loop-i in
+    let v = known.args.v.now in
+    let bits = known.args.self.now in
+    let turn : has bits it.i ≡ has v it.i =
+            sym known.bit_at.ensures.value
+            ∙ both_same known.bit_at.result known.element-v.value known.if-bit_at-v.is
+            ∙ sym (got_bit v it.i known.element-v.value known.element-v.is) in
+    (omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value), λ i low.
+      let cases : (i < it.i) ⊎ (it.i ≡ i) = omega only (low, known.i.is) in
+      elim cases [
+        | inl before ↦ it.invariant.1 i before
+        | inr now ↦ ap (has bits) (sym now) ∙ turn ∙ ap (has v) now
+      ])
+
+pub impl-BitVec-4-eq_vec-returns-then-bit_at-v : needs.impl-BitVec-4-eq_vec-returns-then-bit_at-v-goal
+impl-BitVec-4-eq_vec-returns-then-bit_at-v known =
+    let i = known.loop-i.i in
+    let v = known.args.v.now in
+    let bits = known.args.self.now in
+    agree false (equal bits v) (λ never. absurd (grind only (never))) λ same.
+      let turn : known.element-v.value ≡ known.bit_at.result =
+              sym (got_bit v i known.element-v.value known.element-v.is)
+              ∙ ap (λ it. has it i) (sym (same_bits bits v same))
+              ∙ sym known.bit_at.ensures.value in
+      absurd (both_other known.bit_at.result (ap (beq known.bit_at.result) (sym turn) ∙ known.if-bit_at-v.is))
+
+pub impl-BitVec-4-eq_vec-returns : needs.impl-BitVec-4-eq_vec-returns-goal
+impl-BitVec-4-eq_vec-returns known =
+    let v = known.args.v.now in
+    let bits = known.args.self.now in
+    let sizes : length bits ≡ length v =
+            omega only (known.assert!if-len-len.is, known.assert!len.ensures.value, known.assert!len-2.ensures.value) in
+    let is : bits ≡ v = same_list bits v sizes λ i low.
+            known.loop-i.invariant.1 i (omega only (low, sizes, known.loop-i-test.is, known.len.ensures.value)) in
+    sym (ap (equal bits) (sym is) ∙ equal_itself bits)
+
+-- ---- Two vectors
+
+pub impl-BitVec-5-join-join_with-requires : needs.impl-BitVec-5-join-join_with-requires-goal
+impl-BitVec-5-join-join_with-requires _ known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let given = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let sizes : known.fields_of-self.nbits ≡ known.fields_of-other.nbits = omega only (known.requires, kept.1, given.1) in
+    (ap length known.deref_mut.ensures.before ∙ kept.0,
+      ap length known.deref.ensures.value ∙ given.0 ∙ ap needed (sym sizes))
+
+join_kept : {words other old read written new : List ℕ} {len many : ℕ} {xs ys : List Bool}
+    (on_bits : Bool → Bool → Bool)
+    → Kept words len xs → Kept other many ys → length xs ≡ length ys
+    → old ≡ words → read ≡ other → new ≡ written
+    → length written ≡ length old
+    → ((i : ℕ) → bit written i ≡ (ltb i len && on_bits (bit old i) (bit read i)))
+    → Kept new len (joined on_bits xs ys)
+join_kept {old = old} {read = read} {len = len} {xs = xs} {ys = ys}
+    on_bits kept given sizes before same after keeps each =
+    cut_to (λ i. on_bits (bit old i) (bit read i))
+      (omega only (ap length after, keeps, ap length before, kept.0))
+      (length_joined on_bits xs ys ∙ omega only (kept.1, sizes))
+      (λ i. ap (λ it. bit it i) after ∙ each i)
+      λ i low.
+        (λ k. on_bits ((ap (λ it. bit it i) before ∙ kept.2 i) k) ((ap (λ it. bit it i) same ∙ given.2 i) k))
+        ∙ sym (has_joined on_bits xs ys i (omega only (low, kept.1)) (omega only (low, kept.1, sizes)))
+
+pub impl-BitVec-5-join-returns : needs.impl-BitVec-5-join-returns-goal
+impl-BitVec-5-join-returns g known =
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let given = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let done = known.join_with.ensures.value in
+    known.end-self
+    ∙ is_of (join_kept g.J-Join.on_bits kept given
+      known.requires
+      known.deref_mut.ensures.before known.deref.ensures.value (sym known.deref_mut.ensures.after) done.0 done.1)
+
+unless : (a b : Bool) → (a ≡ false → b ≡ true) → (b ≡ true → a ≡ false) → a ≡ not b
+unless true true _ back = back refl
+unless true false _ _ = refl
+unless false true _ _ = refl
+unless false false must _ = must refl
+
+pub impl-BitVec-5-join-returns-clause-changed : needs.impl-BitVec-5-join-returns-clause-changed-goal
+impl-BitVec-5-join-returns-clause-changed g known =
+    let xs = known.args.self.old in
+    let zs = known.args.self.new in
+    let kept = held known.invariant_of-self.sized known.invariant_of-self.past known.fields_of-self.is in
+    let given = held known.invariant_of-other.sized known.invariant_of-other.past known.fields_of-other.is in
+    let done = known.join_with.ensures.value in
+    let before = known.deref_mut.ensures.before in
+    let after = known.deref_mut.ensures.after in
+    let now = join_kept g.J-Join.on_bits kept given
+            known.requires
+            before known.deref.ensures.value (sym after) done.0 done.1 in
+    let new : zs ≡ joined g.J-Join.on_bits xs known.args.other.now = known.end-self ∙ is_of now in
+    unless known.join_with.result (equal xs zs)
+      (λ stays.
+        let words : known.borrow-deref_mut.new ≡ known.fields_of-self.storage = sym after ∙ done.2 stays ∙ before in
+        let is : zs ≡ xs =
+                known.end-self
+                ∙ ap (λ it. bits_of it known.fields_of-self.nbits) words
+                ∙ sym known.fields_of-self.is in
+        ap (equal xs) is ∙ equal_itself xs)
+      λ same.
+        let is : xs ≡ zs = same_bits xs zs same in
+        let first = words_from kept λ j. below j omega before known.deref_mut.range-items in
+        let last = words_from now λ j. below {read = known.borrow-deref_mut.new} j omega refl known.ranges-returned-self-storage.self-storage-facts.1 in
+        done.3 (after ∙ sym last ∙ ap words_of (sym new ∙ sym is) ∙ first ∙ sym before)

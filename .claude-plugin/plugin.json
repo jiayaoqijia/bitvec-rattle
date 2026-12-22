@@ -1,0 +1,12 @@
+{
+  "name": "bitvec-rattle",
+  "version": "0.1.0",
+  "description": "Use bitvec-rattle, a proved growable vector of bits for Rattle, with the methods of the Rust crate bitvec: get, set, push, insert, searches, counts, shifts, rotations and bit operations.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/bitvec-rattle",
+  "repository": "https://github.com/jiayaoqijia/bitvec-rattle"
+}

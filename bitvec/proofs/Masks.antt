@@ -1,0 +1,63 @@
+-- Copyright 2026 The bitvec-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers for `&=`, `|=` and `^=`, which join words.
+from RattleGenerated.Prelude use ThisTarget
+mod Masks ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.bitvec.crate.needs use
+    impl-BitVec-7-mask_of-returns-goal, impl-BitVec-7-bitand_assign-returns-goal,
+    impl-BitVec-7-bitor_assign-returns-goal, impl-BitVec-7-bitxor_assign-returns-goal
+from Rattle.bitvec.crate.proofs.Joins use cut_resized, grown_resized, joined_resized
+from Rattle.bit_vec.specs use and, joined, or, xor
+from Rattle.bitvec.specs use resized
+from RattleGenerated.Prelude use inl, inr
+from native.List use length, replicate, take
+from std.Bool use Bool, false
+from std.List use List, ◌++◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub impl-BitVec-7-mask_of-returns {𝓁} : impl-BitVec-7-mask_of-returns-goal {𝓁}
+impl-BitVec-7-mask_of-returns known =
+    let xs = known.fields_of-self.bits in
+    let ys = known.fields_of-other.bits in
+    let c : known.clone-mask.result ≡ ys = known.clone-mask.ensures.value in
+    let lys : known.len.result ≡ length ys = known.len.ensures.value ∙ ap length c in
+    let lxs : known.len-len.result ≡ length xs = known.len-len.ensures.value in
+    rw (known.fields_of-self.is, known.fields_of-other.is) (elim known.if-len-len.branch [
+      | inl way ↦
+          way.mask-is ∙ way.truncate.ensures.value ∙ ap (take known.len-len.result) c
+          ∙ ap (λ k. take k ys) lxs
+          ∙ cut_resized ys (length xs) (omega only (way.if-len-len.is, lys, lxs))
+      | inr way ↦
+          let lys2 : way.len-else-len-len.result ≡ length ys = way.len-else-len-len.ensures.value ∙ ap length c in
+          let more : way.more.result ≡ length xs - length ys = omega only (way.more.is, lys2, lxs) in
+          way.mask-is ∙ way.grow.ensures.value ∙ ap (λ m. m ++ replicate way.more.result false) c
+          ∙ ap (λ k. ys ++ replicate k false) more
+          ∙ grown_resized ys (length xs) (omega only (way.if-len-len.is, lys, lxs))
+    ])
+
+pub impl-BitVec-7-bitand_assign-returns {𝓁} : impl-BitVec-7-bitand_assign-returns-goal {𝓁}
+impl-BitVec-7-bitand_assign-returns known =
+    let xs = known.fields_of-self.bits in
+    let m : known.mask_of-mask.result ≡ resized known.args.other.now (length xs) =
+        known.mask_of-mask.ensures.value ∙ ap (λ s. resized known.args.other.now (length s)) known.fields_of-self.is in
+    rw (known.fields_of-self.is)
+      (known.end-self ∙ known.and.ensures.value ∙ ap (joined and xs) m ∙ joined_resized and xs known.args.other.now)
+
+pub impl-BitVec-7-bitor_assign-returns {𝓁} : impl-BitVec-7-bitor_assign-returns-goal {𝓁}
+impl-BitVec-7-bitor_assign-returns known =
+    let xs = known.fields_of-self.bits in
+    let m : known.mask_of-mask.result ≡ resized known.args.other.now (length xs) =
+        known.mask_of-mask.ensures.value ∙ ap (λ s. resized known.args.other.now (length s)) known.fields_of-self.is in
+    rw (known.fields_of-self.is)
+      (known.end-self ∙ known.or.ensures.value ∙ ap (joined or xs) m ∙ joined_resized or xs known.args.other.now)
+
+pub impl-BitVec-7-bitxor_assign-returns {𝓁} : impl-BitVec-7-bitxor_assign-returns-goal {𝓁}
+impl-BitVec-7-bitxor_assign-returns known =
+    let xs = known.fields_of-self.bits in
+    let m : known.mask_of-mask.result ≡ resized known.args.other.now (length xs) =
+        known.mask_of-mask.ensures.value ∙ ap (λ s. resized known.args.other.now (length s)) known.fields_of-self.is in
+    rw (known.fields_of-self.is)
+      (known.end-self ∙ known.xor.ensures.value ∙ ap (joined xor xs) m ∙ joined_resized xor xs known.args.other.now)
